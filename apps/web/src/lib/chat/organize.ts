@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { LOCATION_PREVIEW } from "@/lib/chat/location";
 import { z } from "zod";
 
 import { isUuid } from "@/lib/profiles/profile";
@@ -177,7 +178,7 @@ export const SearchQuerySchema = z
  * ------------------------------------------------------------ */
 
 export const HIT_SELECT =
-  "id, conversation_id, sender_id, content, image_url, created_at, deleted_at, file_name, voice_duration_ms, sticker, gif_url, has_poll, call_info";
+  "id, conversation_id, sender_id, content, image_url, created_at, deleted_at, file_name, voice_duration_ms, sticker, gif_url, has_poll, call_info, location";
 
 export interface HitRow {
   id: string;
@@ -193,6 +194,7 @@ export interface HitRow {
   gif_url: string | null;
   has_poll: boolean | null;
   call_info: unknown;
+  location?: unknown;
 }
 
 /** A message shown in search results or the starred list. */
@@ -213,6 +215,7 @@ export function hitText(row: HitRow): string {
   if (row.call_info) return "📞 Call";
   if (row.sticker) return row.sticker;
   if (row.gif_url) return "GIF";
+  if (row.location) return LOCATION_PREVIEW;
   if (row.content) return row.content;
   if (row.image_url) return "📷 Photo";
   if (row.voice_duration_ms != null) return "🎤 Voice message";

@@ -950,3 +950,56 @@ describe("conversation membership", () => {
     expect((await response.json()).message).toBe("Invalid image path");
   });
 });
+
+describe("location messages", () => {
+  const send = (body: unknown) =>
+    POST(
+      new Request(
+        `http://localhost:3000/api/conversations/${TEST_CONVERSATION_ID}/messages`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      ),
+      { params: Promise.resolve({ conversationId: TEST_CONVERSATION_ID }) },
+    );
+
+  it("saves a location with its preview text", async () => {
+    const response = await send({
+      location: { lat: 11.556213456, lng: 104.928201, accuracy: 18.4 },
+    });
+
+    expect(response.status).toBe(201);
+    const { data: message } = await response.json();
+
+    expect(message.location).toEqual({ lat: 11.55621, lng: 104.9282, accuracy: 18 });
+    expect(message.text).toBe("");
+    expect(message.summary).toBe("📍 Location");
+
+    const { data } = await createAdminClient()
+      .from("messages")
+      .select("content, location")
+      .eq("id", message.id)
+      .single();
+
+    expect(data).toEqual({
+      content: "📍 Location",
+      location: { lat: 11.55621, lng: 104.9282, accuracy: 18 },
+    });
+  });
+
+  it("rejects coordinates out of range", async () => {
+    const response = await send({ location: { lat: 91, lng: 0 } });
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).message).toBe("Invalid location");
+  });
+
+  it("rejects a location sent together with text", async () => {
+    const response = await send({ text: "here", location: { lat: 1, lng: 2 } });
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).message).toBe("Invalid location");
+  });
+});

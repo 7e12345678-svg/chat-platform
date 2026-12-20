@@ -53,6 +53,7 @@ async function deleteMessage(supabase: Supabase, messageId: string): Promise<boo
       file_type: null,
       sticker: null,
       gif_url: null,
+      location: null,
       story_ref: null,
       updated_at: now,
     })

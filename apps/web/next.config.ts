@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+const isProduction = process.env.NODE_ENV === "production";
+
 const nextConfig: NextConfig = {
   // Automatic memoization: a change (typing, presence, a new
   // message) re-renders only the parts that use it.
@@ -10,7 +12,9 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
+          // Production: no framing (clickjacking). In development, mobile
+          // simulator extensions show the app in an iframe, so allow it.
+          ...(isProduction ? [{ key: "X-Frame-Options", value: "DENY" }] : []),
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
       },

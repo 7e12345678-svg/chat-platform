@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, Bell, BellOff, Check, ChevronRight, FolderInput, Newspaper, Pencil, Pin, Search, SearchX, SquarePen, Star, X } from "lucide-react";
+import { Archive, Bell, BellOff, Check, ChevronRight, FolderInput, Menu, Newspaper, Pencil, Pin, Search, SearchX, SquarePen, Star, X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { usePullToRefresh } from "@/components/ui/usePullToRefresh";
@@ -72,6 +72,8 @@ export interface ConversationListProps {
   onOpenStarred?: () => void;
   /** Phones (no sidebar): open the photo/video feed. */
   onOpenFeed?: () => void;
+  /** Phones: open the menu (settings, logout, friends…). */
+  onOpenMenu?: () => void;
   /** Pull down on the list (touch) to reload. */
   onRefresh?: () => Promise<unknown>;
 }
@@ -251,6 +253,7 @@ export function ConversationList({
   onOpenSearch,
   onOpenStarred,
   onOpenFeed,
+  onOpenMenu,
   onRefresh,
 }: ConversationListProps) {
   const [attachPull, pullIndicator] = usePullToRefresh<HTMLDivElement>(onRefresh);
@@ -366,7 +369,20 @@ export function ConversationList({
   return (
     <section className="flex h-full w-full shrink-0 flex-col border-r border-(--border) bg-(--background) md:w-80">
       <header className="flex h-(--header-height) shrink-0 items-center justify-between border-b border-(--border) px-4">
-        <h2 className="text-lg font-semibold text-(--text-primary)">{t("Messages")}</h2>
+        <div className="flex min-w-0 items-center gap-1">
+          {onOpenMenu && (
+            <button
+              type="button"
+              aria-label={t("Menu")}
+              title={t("Menu")}
+              onClick={onOpenMenu}
+              className={`${iconButtonClass} -ml-2 md:hidden`}
+            >
+              <Menu aria-hidden="true" size={22} />
+            </button>
+          )}
+          <h2 className="truncate text-lg font-semibold text-(--text-primary)">{t("Messages")}</h2>
+        </div>
 
         <div className="flex items-center gap-0.5">
           {onOpenSearch && (

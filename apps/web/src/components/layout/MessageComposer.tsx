@@ -1,7 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowUp, ChartBar, FileText, Mic, Paperclip, SendHorizontal, Smile, Sticker, Trash2, X } from "lucide-react";
+
+import { LocationDialog } from "@/components/chat/LocationDialog";
+import type { MessageLocation } from "@/lib/chat/location";
+import { ArrowUp, ChartBar, FileText, MapPin, Mic, Paperclip, SendHorizontal, Smile, Sticker, Trash2, X } from "lucide-react";
 
 import {
   ATTACHMENT_ACCEPT,
@@ -93,6 +96,8 @@ export interface MessageComposerProps {
   onSendSticker?: (sticker: string) => void;
   /** Send a Tenor GIF. Without it, no GIF tab. */
   onSendGif?: (url: string) => void;
+  /** Send my current location. Resolves to an error or null. Without it, no button. */
+  onSendLocation?: (location: MessageLocation) => Promise<string | null>;
   /** Create a poll (groups). Resolves to an error or null. */
   onCreatePoll?: (input: PollInput) => Promise<string | null>;
 }
@@ -176,10 +181,12 @@ export function MessageComposer({
   mentionCandidates = [],
   onSendSticker,
   onSendGif,
+  onSendLocation,
   onCreatePoll,
 }: MessageComposerProps) {
   const [showStickers, setShowStickers] = useState(false);
   const [showPollDialog, setShowPollDialog] = useState(false);
+  const [showLocationDialog, setShowLocationDialog] = useState(false);
   /* ----------------------------------------------------------
    * STATE
    * ---------------------------------------------------------- */
@@ -833,6 +840,18 @@ export function MessageComposer({
           </button>
         )}
 
+        {onSendLocation && (
+          <button
+            type="button"
+            aria-label={t("Send location")}
+            title={t("Send location")}
+            onClick={() => setShowLocationDialog(true)}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-(--text-secondary) transition-all duration-150 hover:scale-105 hover:bg-(--surface-hover) active:scale-95"
+          >
+            <MapPin aria-hidden="true" size={22} />
+          </button>
+        )}
+
         {/* ----------------------------------------------------
          * MESSAGE INPUT WRAPPER
          * ---------------------------------------------------- */}
@@ -1056,6 +1075,10 @@ export function MessageComposer({
           onClose={() => setShowPollDialog(false)}
           onCreate={onCreatePoll}
         />
+      )}
+
+      {onSendLocation && showLocationDialog && (
+        <LocationDialog onClose={() => setShowLocationDialog(false)} onSend={onSendLocation} />
       )}
     </div>
   );
