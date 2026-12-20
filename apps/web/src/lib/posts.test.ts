@@ -6,8 +6,10 @@ import { createFakeSupabase, type FakeQuery } from "@/test/fakeSupabase";
 import {
   canViewPost,
   CreatePostSchema,
+  isLivePost,
   mediaKindForPath,
   readCursor,
+  scheduleProblem,
   sniffMediaKind,
   UpdatePostSchema,
   validatePostFile,
@@ -68,7 +70,7 @@ describe("input schemas", () => {
   it("needs a caption or media", () => {
     expect(CreatePostSchema.safeParse({}).success).toBe(false);
     expect(CreatePostSchema.safeParse({ caption: "   " }).success).toBe(false);
-    expect(CreatePostSchema.safeParse({ caption: "hi" }).data).toEqual({ caption: "hi", visibility: "friends", media: [] });
+    expect(CreatePostSchema.safeParse({ caption: "hi" }).data).toEqual({ caption: "hi", visibility: "friends", media: [], isReel: false, publish: "now" });
     expect(CreatePostSchema.safeParse({ media: [{ path: "x" }] }).success).toBe(true);
   });
 
@@ -123,5 +125,30 @@ describe("canViewPost", () => {
 
   it("never across a block", async () => {
     expect(await canViewPost(db([FRIEND], [FRIEND]), ME, { user_id: FRIEND, visibility: "public" })).toBe(false);
+  });
+});
+
+describe("drafts and scheduling", () => {
+  const NOW = Date.parse("2026-12-20T10:00:00Z");
+
+  it("scheduleProblem: 5 minutes to 60 days ahead", () => {
+    expect(scheduleProblem("2026-12-20T10:06:00Z", NOW)).toBeNull();
+    expect(scheduleProblem("2026-12-20T10:02:00Z", NOW)).toBe("Pick a time at least 5 minutes from now");
+    expect(scheduleProblem("2027-03-01T10:00:00Z", NOW)).toBe("You can schedule up to 60 days ahead");
+    expect(scheduleProblem("soon", NOW)).toBe("Pick a time to share it");
+  });
+
+  it("isLivePost: not a draft and its time has come", () => {
+    expect(isLivePost({ is_draft: false, created_at: "2026-12-20T09:00:00Z" }, NOW)).toBe(true);
+    expect(isLivePost({ is_draft: true, created_at: "2026-12-20T09:00:00Z" }, NOW)).toBe(false);
+    expect(isLivePost({ is_draft: false, created_at: "2026-12-20T11:00:00Z" }, NOW)).toBe(false);
+  });
+
+  it("CreatePostSchema: schedule needs a time", () => {
+    expect(CreatePostSchema.safeParse({ caption: "hi", publish: "schedule" }).success).toBe(false);
+    expect(
+      CreatePostSchema.safeParse({ caption: "hi", publish: "schedule", scheduledAt: "2026-12-21T09:00:00.000Z" }).success,
+    ).toBe(true);
+    expect(CreatePostSchema.safeParse({ caption: "hi", publish: "later" }).success).toBe(false);
   });
 });

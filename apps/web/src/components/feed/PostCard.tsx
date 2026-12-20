@@ -4,17 +4,17 @@ import { useEffect, useRef, useState } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
-import {
-  MAX_CAPTION_LENGTH,
-  MAX_COMMENT_LENGTH,
-  type ApiComment,
-  type ApiPost,
-  type PostVisibility,
-} from "@/lib/posts-shared";
-import { apiRequest, formatComments, formatLikes, formatPostTime } from "@/lib/posts-client";
+import { MAX_CAPTION_LENGTH, type ApiPost, type PostVisibility } from "@/lib/posts-shared";
+import { apiRequest, formatComments, formatCount, formatPostTime, formatViews } from "@/lib/posts-client";
 import { getInitial, type Profile } from "@/lib/profiles/profile";
 
 import { MediaCarousel } from "./MediaCarousel";
+import { DraftBar } from "./DraftBar";
+import { useSharePost } from "./FeedContext";
+import { reactToPost, recordView, toggleSaved } from "./postActions";
+import { PostComments } from "./PostComments";
+import { ReactionButton } from "./ReactionButton";
+import { RichText } from "./RichText";
 
 export interface PostCardProps {
   post: ApiPost;
@@ -22,8 +22,11 @@ export interface PostCardProps {
   onChange: (post: ApiPost) => void;
   onDeleted: (postId: string) => void;
   onReport: (post: ApiPost) => void;
-  onOpenAuthor: (author: Profile) => void;
+  /** Open a profile by id or username. */
+  onOpenProfile: (idOrUsername: string) => void;
+  onOpenTag: (tag: string) => void;
   onError: (message: string) => void;
+  onToast?: (message: string) => void;
   /** Start with the comments open (post opened from the grid). */
   showComments?: boolean;
 }
@@ -36,11 +39,14 @@ export function PostCard({
   onChange,
   onDeleted,
   onReport,
-  onOpenAuthor,
+  onOpenProfile,
+  onOpenTag,
   onError,
+  onToast,
   showComments = false,
 }: PostCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const sharePost = useSharePost();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(post.caption ?? "");
   const [draftVisibility, setDraftVisibility] = useState<PostVisibility>(post.visibility);
@@ -61,31 +67,11 @@ export function PostCard({
     return () => document.removeEventListener("pointerdown", close);
   }, [menuOpen]);
 
-  const toggleLike = async (liked = !post.likedByMe) => {
-    if (liked === post.likedByMe) return;
-
-    // Optimistic: show it now, put it back on failure.
-    const before = post;
-    onChange({ ...post, likedByMe: liked, likeCount: Math.max(0, post.likeCount + (liked ? 1 : -1)) });
-
-    const result = await apiRequest<{ liked: boolean; likeCount: number }>(
-      `/api/posts/${post.id}/like`,
-      { method: "POST", body: JSON.stringify({ liked }) },
-      "Failed to save the like",
-    );
-
-    if (result.ok) {
-      onChange({ ...before, likedByMe: result.data.liked, likeCount: result.data.likeCount });
-    } else {
-      onChange(before);
-      onError(result.message);
-    }
-  };
-
   const likeFromPhoto = () => {
     setHeart(true);
     setTimeout(() => setHeart(false), 700);
-    void toggleLike(true);
+
+    if (!post.myReaction) void reactToPost(post, "❤️", onChange, onError);
   };
 
   const saveEdit = async () => {
@@ -124,21 +110,33 @@ export function PostCard({
 
   const caption = post.caption ?? "";
   const longCaption = caption.length > LONG_CAPTION && !expanded;
+  const hasVideo = post.media.some((item) => item.kind === "video");
+  const menuItemClass =
+    "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-(--text-primary) hover:bg-(--surface-hover)";
 
   return (
     <article
       aria-label={t("Post by {name}", { name: post.author.displayName })}
       className="overflow-hidden rounded-2xl border border-(--border) bg-(--surface)"
     >
+      {post.isMine && (post.isDraft || post.scheduledFor) && (
+        <DraftBar post={post} onChange={onChange} onError={onError} onToast={onToast} />
+      )}
+
       {/* Header */}
       <header className="flex items-center gap-3 px-4 py-3">
-        <button type="button" onClick={() => onOpenAuthor(post.author)} className="shrink-0" aria-label={t("Open {name}'s posts", { name: post.author.displayName })}>
+        <button
+          type="button"
+          onClick={() => onOpenProfile(post.author.id)}
+          className="shrink-0"
+          aria-label={t("Open {name}'s posts", { name: post.author.displayName })}
+        >
           <Avatar src={post.author.avatarUrl ?? undefined} fallback={getInitial(post.author.displayName)} size="md" />
         </button>
         <div className="min-w-0 flex-1">
           <button
             type="button"
-            onClick={() => onOpenAuthor(post.author)}
+            onClick={() => onOpenProfile(post.author.id)}
             className="block max-w-full truncate text-sm font-semibold text-(--text-primary) hover:underline"
           >
             {post.author.displayName}
@@ -147,8 +145,12 @@ export function PostCard({
             <time dateTime={post.createdAt} title={new Date(post.createdAt).toLocaleString()}>
               {formatPostTime(post.createdAt)}
             </time>
+            {post.isReel && <span>· 🎬 {t("Reel")}</span>}
             {post.editedAt && <span>· {t("edited")}</span>}
-            <span aria-label={post.visibility === "public" ? t("Public") : t("Friends")} title={post.visibility === "public" ? t("Public") : t("Friends")}>
+            <span
+              aria-label={post.visibility === "public" ? t("Public") : t("Friends")}
+              title={post.visibility === "public" ? t("Public") : t("Friends")}
+            >
               · {post.visibility === "public" ? "🌍" : "👥"}
             </span>
           </p>
@@ -165,7 +167,18 @@ export function PostCard({
             ⋯
           </button>
           {menuOpen && (
-            <div role="menu" className="absolute right-0 top-9 z-20 w-44 rounded-xl border border-(--border) bg-(--surface) p-1 shadow-xl">
+            <div role="menu" className="absolute right-0 top-9 z-20 w-48 rounded-xl border border-(--border) bg-(--surface) p-1 shadow-xl">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void toggleSaved(post, onChange, onError, onToast);
+                }}
+                className={menuItemClass}
+              >
+                {post.saved ? `🔖 ${t("Unsave post")}` : `🔖 ${t("Save post")}`}
+              </button>
               {post.isMine ? (
                 <>
                   <button
@@ -177,7 +190,7 @@ export function PostCard({
                       setDraftVisibility(post.visibility);
                       setEditing(true);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-(--text-primary) hover:bg-(--surface-hover)"
+                    className={menuItemClass}
                   >
                     ✏️ {t("Edit post")}
                   </button>
@@ -185,7 +198,7 @@ export function PostCard({
                     type="button"
                     role="menuitem"
                     onClick={() => void remove()}
-                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-400 hover:bg-(--surface-hover)"
+                    className={`${menuItemClass} text-red-400`}
                   >
                     🗑️ {t("Delete post")}
                   </button>
@@ -198,7 +211,7 @@ export function PostCard({
                     setMenuOpen(false);
                     onReport(post);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-400 hover:bg-(--surface-hover)"
+                  className={`${menuItemClass} text-red-400`}
                 >
                   🚩 {t("Report post")}
                 </button>
@@ -251,7 +264,11 @@ export function PostCard({
       ) : (
         caption && (
           <p className="whitespace-pre-wrap break-words px-4 pb-3 text-sm text-(--text-primary)">
-            {longCaption ? `${caption.slice(0, LONG_CAPTION)}… ` : caption}
+            <RichText
+              text={longCaption ? `${caption.slice(0, LONG_CAPTION)}… ` : caption}
+              onOpenTag={onOpenTag}
+              onOpenProfile={onOpenProfile}
+            />
             {longCaption && (
               <button type="button" onClick={() => setExpanded(true)} className="font-medium text-(--text-muted) hover:underline">
                 {t("See more")}
@@ -264,7 +281,7 @@ export function PostCard({
       {/* Media */}
       {post.media.length > 0 && (
         <div className="relative">
-          <MediaCarousel media={post.media} onDoubleClick={likeFromPhoto} />
+          <MediaCarousel media={post.media} onDoubleClick={likeFromPhoto} onPlay={() => recordView(post)} />
           {heart && (
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex animate-ping items-center justify-center text-7xl">
               ❤️
@@ -275,28 +292,28 @@ export function PostCard({
 
       {/* Counts + actions */}
       <div className="px-4 pt-2">
-        {(post.likeCount > 0 || post.commentCount > 0) && (
-          <div className="flex justify-between pb-2 text-xs text-(--text-muted)">
-            <span>{post.likeCount > 0 ? `❤️ ${formatLikes(post.likeCount)}` : ""}</span>
-            {post.commentCount > 0 && (
-              <button type="button" onClick={() => setCommentsOpen(true)} className="hover:underline">
-                {formatComments(post.commentCount)}
-              </button>
-            )}
+        {(post.likeCount > 0 || post.commentCount > 0 || (hasVideo && post.viewCount > 0)) && (
+          <div className="flex items-center justify-between gap-3 pb-2 text-xs text-(--text-muted)">
+            <span className="flex items-center gap-1">
+              {post.likeCount > 0 && (
+                <>
+                  <span aria-hidden="true">{post.reactions.slice(0, 3).map((item) => item.emoji).join("")}</span>
+                  <span aria-label={t("{n} reactions", { n: post.likeCount })}>{formatCount(post.likeCount)}</span>
+                </>
+              )}
+            </span>
+            <span className="flex gap-3">
+              {post.commentCount > 0 && (
+                <button type="button" onClick={() => setCommentsOpen(true)} className="hover:underline">
+                  {formatComments(post.commentCount)}
+                </button>
+              )}
+              {hasVideo && post.viewCount > 0 && <span>{formatViews(post.viewCount)}</span>}
+            </span>
           </div>
         )}
         <div className="flex border-t border-(--border) py-1">
-          <button
-            type="button"
-            onClick={() => void toggleLike()}
-            aria-pressed={post.likedByMe}
-            className={[
-              "flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium hover:bg-(--surface-hover)",
-              post.likedByMe ? "text-red-400" : "text-(--text-secondary)",
-            ].join(" ")}
-          >
-            {post.likedByMe ? "❤️" : "🤍"} {t("Like")}
-          </button>
+          <ReactionButton value={post.myReaction} onChange={(reaction) => void reactToPost(post, reaction, onChange, onError)} />
           <button
             type="button"
             onClick={() => setCommentsOpen((open) => !open)}
@@ -305,164 +322,38 @@ export function PostCard({
           >
             💬 {t("Comment")}
           </button>
+          {sharePost && (
+            <button
+              type="button"
+              onClick={() => sharePost(post)}
+              className="flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium text-(--text-secondary) hover:bg-(--surface-hover)"
+            >
+              ↗ {t("Share")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void toggleSaved(post, onChange, onError, onToast)}
+            aria-pressed={post.saved}
+            aria-label={post.saved ? t("Unsave post") : t("Save post")}
+            title={post.saved ? t("Unsave post") : t("Save post")}
+            className="rounded-lg px-3 text-lg text-(--text-secondary) hover:bg-(--surface-hover)"
+          >
+            {post.saved ? "🔖" : "📑"}
+          </button>
         </div>
       </div>
 
       {commentsOpen && (
         <PostComments
-          post={post}
+          postId={post.id}
           me={me}
           onCountChange={(delta) => onChange({ ...post, commentCount: Math.max(0, post.commentCount + delta) })}
-          onOpenAuthor={onOpenAuthor}
+          onOpenProfile={onOpenProfile}
+          onOpenTag={onOpenTag}
           onError={onError}
         />
       )}
     </article>
-  );
-}
-
-/* ============================================================
- * COMMENTS
- * ============================================================ */
-
-function PostComments({
-  post,
-  me,
-  onCountChange,
-  onOpenAuthor,
-  onError,
-}: {
-  post: ApiPost;
-  me: Profile | null;
-  onCountChange: (delta: number) => void;
-  onOpenAuthor: (author: Profile) => void;
-  onError: (message: string) => void;
-}) {
-  const [comments, setComments] = useState<ApiComment[] | null>(null);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    void apiRequest<ApiComment[]>(`/api/posts/${post.id}/comments`, {}, "Failed to load comments").then((result) => {
-      if (cancelled) return;
-
-      if (result.ok) {
-        setComments(result.data);
-      } else {
-        setComments([]);
-        onError(result.message);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-    // Load once per post; onError is a fresh function every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [post.id]);
-
-  const send = async (event: React.FormEvent) => {
-    event.preventDefault();
-
-    const content = text.trim();
-
-    if (!content || sending) return;
-
-    setSending(true);
-
-    const result = await apiRequest<ApiComment>(
-      `/api/posts/${post.id}/comments`,
-      { method: "POST", body: JSON.stringify({ content }) },
-      "Failed to post the comment",
-    );
-
-    setSending(false);
-
-    if (!result.ok) {
-      onError(result.message);
-      return;
-    }
-
-    setText("");
-    setComments((current) => [...(current ?? []), result.data]);
-    onCountChange(1);
-  };
-
-  const remove = async (comment: ApiComment) => {
-    const result = await apiRequest(
-      `/api/posts/${post.id}/comments/${comment.id}`,
-      { method: "DELETE" },
-      "Failed to delete the comment",
-    );
-
-    if (!result.ok) {
-      onError(result.message);
-      return;
-    }
-
-    setComments((current) => (current ?? []).filter((item) => item.id !== comment.id));
-    onCountChange(-1);
-  };
-
-  return (
-    <div className="space-y-3 border-t border-(--border) px-4 py-3">
-      {comments === null ? (
-        <p className="text-xs text-(--text-muted)">{t("Loading comments…")}</p>
-      ) : comments.length === 0 ? (
-        <p className="text-xs text-(--text-muted)">{t("No comments yet. Be the first!")}</p>
-      ) : (
-        <ul className="space-y-2" aria-label={t("Comments")}>
-          {comments.map((comment) => (
-            <li key={comment.id} className="group flex items-start gap-2">
-              <button type="button" onClick={() => onOpenAuthor(comment.author)} className="shrink-0">
-                <Avatar src={comment.author.avatarUrl ?? undefined} fallback={getInitial(comment.author.displayName)} size="sm" />
-              </button>
-              <div className="min-w-0">
-                <div className="rounded-2xl bg-(--background) px-3 py-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onOpenAuthor(comment.author)}
-                    className="text-xs font-semibold text-(--text-primary) hover:underline"
-                  >
-                    {comment.author.displayName}
-                  </button>
-                  <p className="whitespace-pre-wrap break-words text-sm text-(--text-primary)">{comment.content}</p>
-                </div>
-                <div className="flex gap-3 px-3 pt-0.5 text-[11px] text-(--text-muted)">
-                  <time dateTime={comment.createdAt}>{formatPostTime(comment.createdAt)}</time>
-                  {comment.canDelete && (
-                    <button type="button" onClick={() => void remove(comment)} className="hover:text-red-400">
-                      {t("Delete")}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <form onSubmit={send} className="flex items-center gap-2">
-        <Avatar src={me?.avatarUrl ?? undefined} fallback={getInitial(me?.displayName)} size="sm" />
-        <input
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          maxLength={MAX_COMMENT_LENGTH}
-          placeholder={t("Write a comment…")}
-          aria-label={t("Write a comment…")}
-          className="h-9 min-w-0 flex-1 rounded-full border border-(--border) bg-(--background) px-4 text-sm text-(--text-primary) outline-none focus:border-(--primary)"
-        />
-        <button
-          type="submit"
-          disabled={!text.trim() || sending}
-          aria-label={t("Send comment")}
-          className="rounded-full bg-(--primary) px-3 py-1.5 text-sm text-white disabled:opacity-40"
-        >
-          ➤
-        </button>
-      </form>
-    </div>
   );
 }

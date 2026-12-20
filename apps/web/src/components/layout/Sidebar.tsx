@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
+import { clearOfflineData } from "@/lib/offline";
 import { formatStatus, getInitial, type Profile } from "@/lib/profiles/profile";
 
 /* ============================================================
@@ -97,6 +98,9 @@ export function Sidebar({
         setIsLoggingOut(false);
         return;
       }
+
+      // Chats and posts kept for offline use belong to this account.
+      await clearOfflineData();
 
       // Keep the button disabled while navigating away.
       router.push("/auth/login");

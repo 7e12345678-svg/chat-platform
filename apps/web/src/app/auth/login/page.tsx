@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
+import { clearOfflineData } from "@/lib/offline";
+
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -14,6 +16,11 @@ export default function LoginPage() {
   // Step 2 of sign-in for accounts with two-factor login.
   const [mfaStep, setMfaStep] = useState(false);
   const [code, setCode] = useState("");
+
+  // Signed out: no one else's chats stay saved for offline use.
+  useEffect(() => {
+    void clearOfflineData();
+  }, []);
 
   // /auth/login?mfa=1: signed in with the password already.
   useEffect(() => {

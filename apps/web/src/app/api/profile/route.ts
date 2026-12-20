@@ -11,6 +11,7 @@ import {
   type ProfileRow,
 } from "@/lib/profiles/profile";
 import { isAdmin } from "@/lib/moderation";
+import { BioSchema } from "@/lib/social";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
 /** Postgres unique_violation. */
@@ -67,7 +68,8 @@ export async function GET() {
  *
  * Body: { displayName?: string, username?: string,
  *         messagePrivacy?: "everyone" | "friends",
- *         status?: { emoji?, text?, clearAfterMinutes? } | null }
+ *         status?: { emoji?, text?, clearAfterMinutes? } | null,
+ *         bio?: string }
  *
  * status null (or empty emoji + text) clears the status.
  */
@@ -88,6 +90,7 @@ export async function PATCH(request: Request) {
     status_emoji?: string | null;
     status_expires_at?: string | null;
     updated_at?: string;
+    bio?: string | null;
   } = {};
 
   if (body?.status !== undefined) {
@@ -136,6 +139,16 @@ export async function PATCH(request: Request) {
     }
 
     update.message_privacy = parsed.data;
+  }
+
+  if (body?.bio !== undefined) {
+    const parsed = BioSchema.safeParse(body.bio);
+
+    if (!parsed.success) {
+      return jsonError(parsed.error.issues[0]?.message ?? "Invalid bio", 400);
+    }
+
+    update.bio = parsed.data || null;
   }
 
   if (Object.keys(update).length === 0) {

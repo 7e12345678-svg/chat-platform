@@ -24,6 +24,8 @@ import { describeStoryRef, type ApiStoryRef } from "@/lib/chat/story-ref";
 import { STORY_BACKGROUND_CLASSES } from "@/components/stories/storyStyles";
 import type { StoryBackground } from "@/lib/stories";
 import { LinkPreviewCard } from "@/components/chat/LinkPreviewCard";
+import { SharedPostCard } from "@/components/feed/SharedPostCard";
+import { postIdFromLink } from "@/lib/posts-shared";
 import { PollCard } from "@/components/chat/PollCard";
 import { subscribeToReactions } from "@/lib/chat/realtime";
 import { t, tn } from "@/lib/i18n";
@@ -162,6 +164,8 @@ export interface ChatAreaProps {
   onForwardMessage?: (message: Message) => void;
   /** Open the full-screen photo viewer at this message. */
   onOpenImage?: (messageId: string) => void;
+  /** Open a post shared in the chat (in the feed). */
+  onOpenPost?: (postId: string) => void;
   /** Groups: who has read up to my latest message. */
   seenBy?: { messageId: string; names: string[]; total: number } | null;
   onError?: (message: string) => void;
@@ -456,6 +460,7 @@ export function ChatArea({
   onStarMessage,
   onReportMessage,
   onOpenImage,
+  onOpenPost,
   onSendSticker,
   onSendGif,
   onCreatePoll,
@@ -2072,18 +2077,31 @@ useEffect(() => {
     {/* ============================================================
      * MESSAGE TEXT
      * ============================================================ */}
-    {message.text && (
-      <MessageText
-        text={message.text}
-        isMine={isMine}
-        knownUsernames={knownUsernames}
-        myUsername={currentUsername}
-      />
-    )}
+    {(() => {
+      if (!message.text) return null;
 
-    {message.text && !message.imageUrl && !message.file && (() => {
-      const url = findFirstUrl(message.text);
-      return url ? <LinkPreviewCard url={url} isMine={isMine} /> : null;
+      const url = !message.imageUrl && !message.file ? findFirstUrl(message.text) : null;
+      const sharedPostId = url ? postIdFromLink(url, window.location.origin) : null;
+      // A shared post on its own shows only the card, not the link.
+      const textIsLink = sharedPostId !== null && message.text.trim() === url;
+
+      return (
+        <>
+          {!textIsLink && (
+            <MessageText
+              text={message.text}
+              isMine={isMine}
+              knownUsernames={knownUsernames}
+              myUsername={currentUsername}
+            />
+          )}
+          {sharedPostId ? (
+            <SharedPostCard postId={sharedPostId} isMine={isMine} onOpen={onOpenPost} />
+          ) : url ? (
+            <LinkPreviewCard url={url} isMine={isMine} />
+          ) : null}
+        </>
+      );
     })()}
   </>
 )}
