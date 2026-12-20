@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bookmark, Clapperboard, Ellipsis, Flag, MessageCircle, Play, Plus, Send, Trash2, Volume2, VolumeX, X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -44,7 +43,7 @@ export function ReelsView({ me, query, onOpenProfile, onOpenTag, onReport, onToa
   if (pages.posts.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-black px-6 text-center text-white">
-        <Clapperboard aria-hidden="true" size={48} className="text-white/70" />
+        <p className="text-5xl">🎬</p>
         <p className="text-sm font-medium">{pages.failed ? t("Failed to load posts") : t("No reels yet")}</p>
         {pages.failed ? (
           <button type="button" onClick={pages.retry} className="rounded-lg bg-white/15 px-4 py-2 text-sm">
@@ -52,8 +51,8 @@ export function ReelsView({ me, query, onOpenProfile, onOpenTag, onReport, onToa
           </button>
         ) : (
           onCreateReel && (
-            <button type="button" onClick={onCreateReel} className="inline-flex items-center gap-2 rounded-lg bg-(--primary) px-4 py-2 text-sm font-medium">
-              <Plus aria-hidden="true" size={16} /> {t("Create reel")}
+            <button type="button" onClick={onCreateReel} className="rounded-lg bg-(--primary) px-4 py-2 text-sm font-medium">
+              🎬 {t("Create reel")}
             </button>
           )
         )}
@@ -201,8 +200,8 @@ function ReelItem({
       )}
 
       {paused && (
-        <span aria-hidden="true" className="pointer-events-none absolute text-white/80">
-          <Play aria-hidden="true" size={64} fill="currentColor" />
+        <span aria-hidden="true" className="pointer-events-none absolute text-6xl text-white/80">
+          ▶
         </span>
       )}
 
@@ -213,7 +212,7 @@ function ReelItem({
         aria-label={muted ? t("Turn sound on") : t("Turn sound off")}
         className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white"
       >
-        {muted ? <VolumeX aria-hidden="true" size={18} /> : <Volume2 aria-hidden="true" size={18} />}
+        {muted ? "🔇" : "🔊"}
       </button>
 
       {/* Side actions */}
@@ -223,16 +222,12 @@ function ReelItem({
           <span>{formatCount(post.likeCount)}</span>
         </div>
         <button type="button" onClick={() => setCommentsOpen(true)} aria-label={t("Comments")} className={sideButton}>
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40">
-            <MessageCircle aria-hidden="true" size={24} />
-          </span>
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-2xl">💬</span>
           {formatCount(post.commentCount)}
         </button>
         {sharePost && (
           <button type="button" onClick={() => sharePost(post)} aria-label={t("Share")} className={sideButton}>
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40">
-              <Send aria-hidden="true" size={22} />
-            </span>
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-2xl">↗</span>
           </button>
         )}
         <button
@@ -242,24 +237,22 @@ function ReelItem({
           aria-pressed={post.saved}
           className={sideButton}
         >
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40">
-            <Bookmark aria-hidden="true" size={24} fill={post.saved ? "currentColor" : "none"} />
-          </span>
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-2xl">{post.saved ? "🔖" : "📑"}</span>
         </button>
         <div className="relative">
           <button
             type="button"
             onClick={() => setMenuOpen((open) => !open)}
             aria-label={t("Post options")}
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-white"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-xl text-white"
           >
-            <Ellipsis aria-hidden="true" size={22} />
+            ⋯
           </button>
           {menuOpen && (
             <div role="menu" className="absolute bottom-0 right-12 w-44 rounded-xl border border-(--border) bg-(--surface) p-1 shadow-xl">
               {post.isMine ? (
-                <button type="button" role="menuitem" onClick={() => void remove()} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-400 hover:bg-(--surface-hover)">
-                  <Trash2 aria-hidden="true" size={16} /> {t("Delete post")}
+                <button type="button" role="menuitem" onClick={() => void remove()} className="w-full rounded-lg px-3 py-2 text-left text-sm text-red-400 hover:bg-(--surface-hover)">
+                  🗑️ {t("Delete post")}
                 </button>
               ) : (
                 <button
@@ -269,9 +262,9 @@ function ReelItem({
                     setMenuOpen(false);
                     onReport(post);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-400 hover:bg-(--surface-hover)"
+                  className="w-full rounded-lg px-3 py-2 text-left text-sm text-red-400 hover:bg-(--surface-hover)"
                 >
-                  <Flag aria-hidden="true" size={16} /> {t("Report post")}
+                  🚩 {t("Report post")}
                 </button>
               )}
             </div>
@@ -300,7 +293,7 @@ function ReelItem({
             <div className="flex items-center justify-between px-4 pt-3">
               <p className="text-sm font-semibold text-(--text-primary)">{t("Comments")}</p>
               <button type="button" onClick={() => setCommentsOpen(false)} aria-label={t("Close")} className="text-(--text-muted)">
-                <X aria-hidden="true" size={20} />
+                ✕
               </button>
             </div>
             <PostComments

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clapperboard, Lock, Play } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -74,8 +73,8 @@ export function SharedPostCard({
 
   if (!post) {
     return (
-      <div className={`${frame} flex items-center gap-1.5 px-3 py-2.5 text-xs ${isMine ? "text-white/80" : "text-(--text-secondary)"}`}>
-        <Lock aria-hidden="true" size={14} /> {t("This post isn't available anymore")}
+      <div className={`${frame} px-3 py-2.5 text-xs ${isMine ? "text-white/80" : "text-(--text-secondary)"}`}>
+        🔒 {t("This post isn't available anymore")}
       </div>
     );
   }
@@ -95,7 +94,7 @@ export function SharedPostCard({
         <span className={`truncate text-xs font-semibold ${isMine ? "text-white" : "text-(--text-primary)"}`}>
           {post.author.displayName}
         </span>
-        {post.isReel && <span className="ml-auto"><Clapperboard aria-hidden="true" size={14} /></span>}
+        {post.isReel && <span className="ml-auto text-xs">🎬</span>}
       </span>
 
       {first && (
@@ -104,10 +103,10 @@ export function SharedPostCard({
             // eslint-disable-next-line @next/next/no-img-element
             <img src={thumb} alt="" className="h-full w-full object-cover" />
           ) : (
-            <span className="flex h-full items-center justify-center text-white/70"><Play aria-hidden="true" size={32} fill="currentColor" /></span>
+            <span className="flex h-full items-center justify-center text-3xl text-white/70">▶</span>
           )}
           {first.kind === "video" && thumb && (
-            <span className="absolute inset-0 flex items-center justify-center text-white drop-shadow"><Play aria-hidden="true" size={32} fill="currentColor" /></span>
+            <span className="absolute inset-0 flex items-center justify-center text-3xl text-white drop-shadow">▶</span>
           )}
           {post.media.length > 1 && (
             <span className="absolute right-2 top-2 rounded bg-black/60 px-1.5 text-xs text-white">1/{post.media.length}</span>

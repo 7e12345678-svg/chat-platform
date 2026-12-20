@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Bell, LogOut, MessageCircle, Newspaper, Settings, ShieldCheck, Users } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -150,7 +149,7 @@ export function Sidebar({
           aria-current={activeView === "messages" ? "page" : undefined}
           className={navClass(activeView === "messages")}
         >
-          <MessageCircle aria-hidden="true" size={18} />
+          <span aria-hidden="true">💬</span>
           {t("Messages")}
         </button>
 
@@ -161,7 +160,7 @@ export function Sidebar({
             aria-current={activeView === "feed" ? "page" : undefined}
             className={navClass(activeView === "feed")}
           >
-            <Newspaper aria-hidden="true" size={18} />
+            <span aria-hidden="true">📰</span>
             {t("Feed")}
           </button>
         )}
@@ -171,7 +170,7 @@ export function Sidebar({
           onClick={onOpenFriends}
           className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         >
-          <Users aria-hidden="true" size={18} />
+          <span aria-hidden="true">👥</span>
           {t("Friends")}
           <Badge count={friendRequestCount} label="friend requests" />
         </button>
@@ -181,7 +180,7 @@ export function Sidebar({
           onClick={onOpenNotifications}
           className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         >
-          <Bell aria-hidden="true" size={18} />
+          <span aria-hidden="true">🔔</span>
           {t("Notifications")}
           <Badge count={notificationCount} label="notifications" />
         </button>
@@ -191,7 +190,7 @@ export function Sidebar({
             href="/admin"
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
-            <ShieldCheck aria-hidden="true" size={18} />
+            <span aria-hidden="true">🛡️</span>
             {t("Moderation")}
           </Link>
         )}
@@ -272,7 +271,7 @@ export function Sidebar({
   aria-busy={isLoggingOut}
   className="rounded-md p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
 >
-  <LogOut aria-hidden="true" size={18} />
+  ⇥
 </button>
 
           <button
@@ -281,7 +280,7 @@ export function Sidebar({
             onClick={onOpenSettings}
             className="rounded-md p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
-            <Settings aria-hidden="true" size={18} />
+            ⚙
           </button>
 
         </div>

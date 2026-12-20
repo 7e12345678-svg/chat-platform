@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { Flag } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { REPORT_REASONS, type ReportReason } from "@/lib/moderation";
@@ -118,8 +117,8 @@ function ReportDialogContent({
           </>
         ) : (
           <form onSubmit={submit} className="space-y-3">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-(--text-primary)">
-              <Flag aria-hidden="true" size={18} className="text-red-400" /> {(target.messageId ? t("Report message") : target.postId ? t("Report post") : t("Report user"))}
+            <h2 className="text-base font-semibold text-(--text-primary)">
+              🚩 {(target.messageId ? t("Report message") : target.postId ? t("Report post") : t("Report user"))}
             </h2>
 
             <p className="line-clamp-3 rounded-lg bg-(--background) px-3 py-2 text-sm text-(--text-secondary)">

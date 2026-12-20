@@ -76,30 +76,9 @@ describe("ChatArea: pins, forward, mentions, seen by", () => {
     expect(onPinMessage).toHaveBeenCalledWith("m1", false);
   });
 
-  it("shows my messages while sending and lets me retry a failed one", () => {
-    const onRetryMessage = vi.fn();
-
-    render(
-      <ChatArea
-        {...baseProps}
-        onRetryMessage={onRetryMessage}
-        messages={[
-          message({ id: "local-a", sender: "me", senderId: "me", text: "on its way", status: "sending" }),
-          message({ id: "local-b", sender: "me", senderId: "me", text: "lost", status: "failed" }),
-        ]}
-      />,
-    );
-
-    expect(screen.getByText("on its way")).toBeTruthy();
-    expect(screen.getByLabelText("Sending…")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Not sent · Tap to retry" }));
-    expect(onRetryMessage).toHaveBeenCalledWith("local-b");
-  });
-
   it("labels forwarded messages", () => {
     render(<ChatArea {...baseProps} messages={[message({ forwarded: true })]} />);
-    expect(screen.getByText("Forwarded")).toBeTruthy();
+    expect(screen.getByText("↪ Forwarded")).toBeTruthy();
   });
 
   it("highlights mentions of members only", () => {

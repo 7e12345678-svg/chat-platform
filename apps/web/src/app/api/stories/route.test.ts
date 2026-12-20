@@ -12,7 +12,6 @@ vi.mock("@/lib/supabase/server", () => ({ createSupabaseAdminClient: mockAdminCl
 
 import { DELETE, POST as VIEW } from "./[storyId]/route";
 import { POST } from "./route";
-import { POST as UPLOAD } from "./upload/route";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const FRIEND = "22222222-2222-4222-8222-222222222222";
@@ -20,9 +19,6 @@ const STRANGER = "33333333-3333-4333-8333-333333333333";
 const STORY = "44444444-4444-4444-8444-444444444444";
 
 const uploads: string[] = [];
-const removed: string[] = [];
-/** First bytes of the "uploaded" file read back by the API. */
-let uploadedBytes = new Uint8Array();
 
 function useDatabase(story: { user_id: string } | null = null, friends: string[] = [FRIEND]) {
   const fake = createFakeSupabase((query: FakeQuery) => {
@@ -52,12 +48,7 @@ function useDatabase(story: { user_id: string } | null = null, friends: string[]
           uploads.push(path);
           return { data: { path }, error: null };
         },
-        remove: async (paths: string[]) => {
-          removed.push(...paths);
-          return { error: null };
-        },
-        createSignedUploadUrl: async (path: string) => ({ data: { signedUrl: `https://storage/upload/${path}` }, error: null }),
-        createSignedUrl: async (path: string) => ({ data: { signedUrl: `https://storage/read/${path}` }, error: null }),
+        remove: async () => ({ error: null }),
       }),
     },
   });
@@ -72,71 +63,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetRateLimits();
   uploads.length = 0;
-  removed.length = 0;
   mockRequireUser.mockResolvedValue({ id: ME });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(uploadedBytes, { status: 206 })),
-  );
-});
-
-const MP4_START = new Uint8Array([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
-const VIDEO_PATH = `${ME}/55555555-5555-4555-8555-555555555555.mp4`;
-
-const postJson = (body: unknown) =>
-  POST(
-    new Request("http://x/api/stories", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  );
-
-describe("video stories", () => {
-  it("gives a signed upload URL in my folder, for videos only", async () => {
-    useDatabase();
-    const upload = (body: unknown) =>
-      UPLOAD(new Request("http://x/api/stories/upload", { method: "POST", body: JSON.stringify(body) }));
-
-    const ok = await upload({ type: "video/mp4", size: 5_000_000 });
-    expect(ok.status).toBe(200);
-    const { data } = await ok.json();
-    expect(data.path).toMatch(new RegExp(`^${ME}/[0-9a-f-]{36}\\.mp4$`));
-    expect(data.signedUrl).toContain(data.path);
-
-    expect((await upload({ type: "image/png", size: 100 })).status).toBe(400);
-    expect((await upload({ type: "video/mp4", size: 60 * 1024 * 1024 })).status).toBe(400);
-  });
-
-  it("posts an uploaded video with its length", async () => {
-    const fake = useDatabase();
-    uploadedBytes = MP4_START;
-
-    const response = await postJson({ kind: "video", path: VIDEO_PATH, durationMs: 12_300, caption: " Fun " });
-    expect(response.status).toBe(201);
-
-    const insert = fake.calls.find((call) => call.table === "stories" && call.operation === "insert");
-    expect(insert?.payload).toEqual({
-      kind: "video",
-      image_path: VIDEO_PATH,
-      text: "Fun",
-      duration_ms: 12_300,
-      user_id: ME,
-    });
-  });
-
-  it("refuses someone else's file, a long video, or a file that isn't a video", async () => {
-    useDatabase();
-    uploadedBytes = MP4_START;
-
-    const otherPath = `${FRIEND}/55555555-5555-4555-8555-555555555555.mp4`;
-    expect((await postJson({ kind: "video", path: otherPath, durationMs: 1000 })).status).toBe(400);
-    expect((await postJson({ kind: "video", path: VIDEO_PATH, durationMs: 120_000 })).status).toBe(400);
-
-    uploadedBytes = new TextEncoder().encode("<html>not a video</html>");
-    expect((await postJson({ kind: "video", path: VIDEO_PATH, durationMs: 1000 })).status).toBe(400);
-    expect(removed).toContain(VIDEO_PATH);
-  });
 });
 
 describe("POST /api/stories", () => {

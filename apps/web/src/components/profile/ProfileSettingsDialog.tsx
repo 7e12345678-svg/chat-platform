@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { AccountSettings } from "@/components/profile/AccountSettings";
@@ -262,7 +261,7 @@ function ProfileSettingsContent({
             aria-label={t("Close")}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-lg text-(--text-muted) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary) disabled:opacity-40"
           >
-            <X aria-hidden="true" size={18} />
+            ×
           </button>
         </div>
 

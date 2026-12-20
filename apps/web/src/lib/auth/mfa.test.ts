@@ -7,35 +7,23 @@ import { describeUserAgent, mapSessionRow } from "./sessions";
 const mockServerClient = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: mockServerClient }));
 
-import { forgetCheckedSessions, requireUser, resetCheckedSessions } from "./requireUser";
+import { requireUser } from "./requireUser";
 
 const jwt = (payload: Record<string, unknown>) =>
   `x.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.y`;
 
-const getUserCalls = vi.fn();
-
 function useAuth(user: Record<string, unknown> | null, claims: Record<string, unknown> = {}) {
-  const tokenClaims = user ? { sub: user.id, session_id: "s1", email: "me@example.com", ...claims } : null;
-
   mockServerClient.mockResolvedValue({
     auth: {
-      getUser: async () => {
-        getUserCalls();
-        return { data: { user }, error: user ? null : { message: "no" } };
-      },
+      getUser: async () => ({ data: { user }, error: user ? null : { message: "no" } }),
       getSession: async () => ({ data: { session: { access_token: jwt(claims) } } }),
-      getClaims: async () =>
-        tokenClaims ? { data: { claims: tokenClaims }, error: null } : { data: null, error: { message: "no" } },
     },
   });
 }
 
 const VERIFIED = { factors: [{ id: "f1", status: "verified", factor_type: "totp" }] };
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  resetCheckedSessions();
-});
+beforeEach(() => vi.clearAllMocks());
 
 describe("two-factor helpers", () => {
   it("reads factors, codes and token claims", () => {
@@ -70,39 +58,6 @@ describe("requireUser", () => {
 
   it("returns null without a session", async () => {
     useAuth(null);
-    expect(await requireUser()).toBeNull();
-    expect(await requireUser({ fresh: true })).toBeNull();
-  });
-
-  it("checks the session with Supabase Auth once a minute, not on every call", async () => {
-    useAuth({ id: "u1", factors: [] }, { aal: "aal1" });
-
-    expect(await requireUser()).toEqual({ id: "u1", email: "me@example.com" });
-    expect(await requireUser()).toEqual({ id: "u1", email: "me@example.com" });
-    expect(getUserCalls).toHaveBeenCalledTimes(1);
-
-    // fresh always asks Supabase Auth and returns the full user.
-    expect(await requireUser({ fresh: true })).toMatchObject({ id: "u1", factors: [] });
-    expect(getUserCalls).toHaveBeenCalledTimes(2);
-  });
-
-  it("notices a revoked session and new two-factor login after the cache is cleared", async () => {
-    useAuth({ id: "u1", factors: [] }, { aal: "aal1" });
-    expect(await requireUser()).not.toBeNull();
-
-    // Two-factor turned on: the cached "no factor" check is dropped.
-    useAuth({ id: "u1", ...VERIFIED }, { aal: "aal1" });
-    forgetCheckedSessions("u1");
-    expect(await requireUser()).toBeNull();
-
-    // Session revoked: Supabase Auth refuses it on the next check.
-    resetCheckedSessions();
-    mockServerClient.mockResolvedValue({
-      auth: {
-        getClaims: async () => ({ data: { claims: { sub: "u1", session_id: "s1", aal: "aal2" } }, error: null }),
-        getUser: async () => ({ data: { user: null }, error: { message: "session_not_found" } }),
-      },
-    });
     expect(await requireUser()).toBeNull();
   });
 });

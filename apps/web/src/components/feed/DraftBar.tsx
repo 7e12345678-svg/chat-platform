@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { CalendarClock, Clock, FileText, Send } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import type { ApiPost } from "@/lib/posts-shared";
@@ -62,31 +61,30 @@ export function DraftBar({
   };
 
   const button =
-    "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50 bg-(--surface-hover) text-(--text-primary) hover:brightness-110";
+    "rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50 bg-(--surface-hover) text-(--text-primary) hover:brightness-110";
 
   return (
     <div role="status" className="space-y-2 border-b border-(--border) bg-(--primary)/10 px-4 py-2.5">
-      <p className="flex items-center gap-1.5 text-xs font-medium text-(--text-primary)">
-        {post.isDraft ? <FileText aria-hidden="true" size={14} /> : <Clock aria-hidden="true" size={14} />}
+      <p className="text-xs font-medium text-(--text-primary)">
         {post.isDraft
-          ? t("Draft · only you can see it")
-          : t("Scheduled for {time}", { time: formatScheduled(post.scheduledFor!) })}
+          ? `📝 ${t("Draft · only you can see it")}`
+          : `🕒 ${t("Scheduled for {time}", { time: formatScheduled(post.scheduledFor!) })}`}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={busy}
           onClick={() => void update({ publish: "now" }, () => t("Post shared"))}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-(--primary) px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
+          className="rounded-lg bg-(--primary) px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
         >
-          <Send aria-hidden="true" size={14} /> {t("Share now")}
+          🚀 {t("Share now")}
         </button>
         <button type="button" disabled={busy} onClick={() => setPicking((open) => !open)} aria-expanded={picking} className={button}>
-          <CalendarClock aria-hidden="true" size={14} /> {post.scheduledFor ? t("Change time") : t("Schedule")}
+          🕒 {post.scheduledFor ? t("Change time") : t("Schedule")}
         </button>
         {post.scheduledFor && (
           <button type="button" disabled={busy} onClick={() => void update({ publish: "draft" }, () => t("Moved to drafts"))} className={button}>
-            <FileText aria-hidden="true" size={14} /> {t("Move to drafts")}
+            📝 {t("Move to drafts")}
           </button>
         )}
       </div>

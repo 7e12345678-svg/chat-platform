@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Video, VideoOff } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import type { CallSnapshot } from "@/lib/calls/call-controller";
@@ -197,8 +196,8 @@ function CallOverlayContent({
         )}
 
         {inCall && call.remoteMuted && (
-          <p className="absolute left-4 top-4 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1 text-xs">
-            <MicOff aria-hidden="true" size={14} /> {peerName} is muted
+          <p className="absolute left-4 top-4 rounded-full bg-black/60 px-3 py-1 text-xs">
+            🔇 {peerName} is muted
           </p>
         )}
       </div>
@@ -208,10 +207,10 @@ function CallOverlayContent({
         {call.phase === "incoming" && (
           <>
             <RoundButton label={t("Decline")} color="red" onClick={onDecline}>
-              <PhoneOff aria-hidden="true" size={24} />
+              ✕
             </RoundButton>
             <RoundButton label={t("Accept")} color="green" onClick={onAccept}>
-              {call.video ? <Video aria-hidden="true" size={24} /> : <Phone aria-hidden="true" size={24} />}
+              {call.video ? "🎥" : "📞"}
             </RoundButton>
           </>
         )}
@@ -225,7 +224,7 @@ function CallOverlayContent({
               pressed={call.muted}
               onClick={onToggleMute}
             >
-              {call.muted ? <MicOff aria-hidden="true" size={24} /> : <Mic aria-hidden="true" size={24} />}
+              {call.muted ? "🔇" : "🎤"}
             </RoundButton>
 
             {call.video && (
@@ -234,7 +233,7 @@ function CallOverlayContent({
                 pressed={call.cameraOff}
                 onClick={onToggleCamera}
               >
-                {call.cameraOff ? <VideoOff aria-hidden="true" size={24} /> : <Video aria-hidden="true" size={24} />}
+                {call.cameraOff ? "🚫" : "📷"}
               </RoundButton>
             )}
 
@@ -244,12 +243,12 @@ function CallOverlayContent({
                 pressed={call.screenSharing}
                 onClick={onToggleScreenShare}
               >
-                {call.screenSharing ? <MonitorOff aria-hidden="true" size={24} /> : <MonitorUp aria-hidden="true" size={24} />}
+                🖥
               </RoundButton>
             )}
 
             <RoundButton label={t("Hang up")} color="red" onClick={onHangUp}>
-              <PhoneOff aria-hidden="true" size={24} />
+              ✕
             </RoundButton>
           </>
         )}

@@ -3,8 +3,7 @@
 import { useRouter } from "next/navigation";
 import type { AuthChangeEvent } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Link, MessagesSquare, Share, WifiOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ChatArea } from "@/components/layout/ChatArea";
 import { ConversationList } from "@/components/layout/ConversationList";
@@ -83,16 +82,12 @@ import {
 
 import {
   describeMessageForPreview,
-  isPendingMessage,
   isSharedPostText,
-  LOCAL_MESSAGE_PREFIX,
   mapRealtimeMessage,
   needsHydration,
   upsertMessage,
 } from "@/lib/chat/messages";
 import type { PollInput } from "@/lib/chat/rich";
-import { attempt } from "@/lib/attempt";
-import { apiRequest, uploadToSignedUrl } from "@/lib/posts-client";
 import { clearOfflineData, useOnlineStatus } from "@/lib/offline";
 import { registerServiceWorker, syncPushSubscription } from "@/lib/push-client";
 import { isImageType, validateAttachment } from "@/lib/chat/attachments";
@@ -199,23 +194,11 @@ class AuthRequiredError extends Error {}
  */
 class ApiRequestError extends Error {}
 
-/** Newest chats whose messages load in the background. */
-const PREFETCH_CHATS = 5;
-const PREFETCH_DELAY_MS = 1500;
-
-/**
- * Throw from inside try/catch in the component: a call instead
- * of a throw statement, which the React Compiler can't compile.
- */
-function fail(error: Error): never {
-  throw error;
-}
-
 const fetchConversations = async (): Promise<Conversation[]> => {
   const response = await fetch("/api/conversations");
 
   if (response.status === 401) {
-    fail(new AuthRequiredError("Authentication required"));
+    throw new AuthRequiredError("Authentication required");
   }
 
   if (!response.ok) {
@@ -223,10 +206,10 @@ const fetchConversations = async (): Promise<Conversation[]> => {
       .json()
       .catch(() => null);
 
-    fail(new Error(
+    throw new Error(
       errorData?.message ||
         "Failed to load conversations",
-    ));
+    );
   }
 
   const result = await response.json();
@@ -597,7 +580,7 @@ export default function ChatApp() {
 // Attachments need signed URLs and replies need a preview:
 // read this message back from the API.
 if (needsHydration(rawMessage)) {
-  await attempt(async () => {
+  try {
     const response = await fetch(
       `/api/conversations/${conversationId}/messages?ids=${encodeURIComponent(rawMessage.id)}`,
     );
@@ -615,12 +598,12 @@ if (needsHydration(rawMessage)) {
         message = savedMessage;
       }
     }
-  }, (error: unknown) => {
+  } catch (error) {
     console.error(
       "Failed to hydrate realtime image message:",
       error,
     );
-  });
+  }
 }
 
         /**
@@ -1001,7 +984,7 @@ const currentUserIdRef = useRef<string | null>(null);
   const loadMessages = async (
   conversationId: ConversationId,
 ): Promise<Message[] | null> => {
-  return attempt(async () => {
+  try {
     const response = await fetch(
       `/api/conversations/${conversationId}/messages`,
     );
@@ -1011,10 +994,10 @@ const currentUserIdRef = useRef<string | null>(null);
         .json()
         .catch(() => null);
 
-      fail(new Error(
+      throw new Error(
         errorData?.message ||
           "Failed to load messages",
-      ));
+      );
     }
 
     const result = await response.json();
@@ -1025,10 +1008,7 @@ const currentUserIdRef = useRef<string | null>(null);
     setMessagesByConversation(
       (currentMessages) => ({
         ...currentMessages,
-        // Keep my messages that are still sending / not sent.
-        [conversationId]: (currentMessages[conversationId] ?? [])
-          .filter(isPendingMessage)
-          .reduce(upsertMessage, apiMessages),
+        [conversationId]: apiMessages,
       }),
     );
 
@@ -1045,21 +1025,14 @@ const currentUserIdRef = useRef<string | null>(null);
     }
 
     return apiMessages;
-  }, (error: unknown) => {
+  } catch (error) {
     console.error(
       "Failed to load messages:",
       error,
     );
 
-    // Stop the placeholders: show what is there.
-    setHistoryByConversation((current) =>
-      current[conversationId]
-        ? current
-        : { ...current, [conversationId]: { hasMore: false, loading: false } },
-    );
-
     return null;
-  });
+  }
 };
 
   /* ==========================================================
@@ -1119,20 +1092,19 @@ const currentUserIdRef = useRef<string | null>(null);
       return false;
     }
 
-    const setLoading = (loading: boolean, hasMore?: boolean) => {
+    const setLoading = (loading: boolean, hasMore = history.hasMore) => {
       historyRef.current = {
         ...historyRef.current,
-        [conversationId]: { hasMore: hasMore ?? history.hasMore, loading },
+        [conversationId]: { hasMore, loading },
       };
       setHistoryByConversation(historyRef.current);
     };
 
     setLoading(true);
-    const before = oldest.createdAt;
 
-    return attempt(async () => {
+    try {
       const response = await fetch(
-        `/api/conversations/${encodeURIComponent(conversationId)}/messages?before=${encodeURIComponent(before)}`,
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages?before=${encodeURIComponent(oldest.createdAt)}`,
       );
 
       if (response.status === 401) {
@@ -1143,7 +1115,7 @@ const currentUserIdRef = useRef<string | null>(null);
       const result = await response.json().catch(() => null);
 
       if (!response.ok || !result?.success) {
-        fail(new Error(result?.message || "Failed to load older messages"));
+        throw new Error(result?.message || "Failed to load older messages");
       }
 
       const older = result.data as Message[];
@@ -1166,12 +1138,12 @@ const currentUserIdRef = useRef<string | null>(null);
       setLoading(false, Boolean(result.hasMore));
 
       return older.length > 0;
-    }, (error: unknown) => {
+    } catch (error) {
       console.error("Failed to load older messages:", error);
       setLoading(false);
       setToast("Could not load older messages");
       return false;
-    });
+    }
   };
 
   /** Load older pages until a message is present (e.g. a pin). */
@@ -1264,12 +1236,6 @@ const currentUserIdRef = useRef<string | null>(null);
    * once the effect is cleaned up (unmount / StrictMode).
    * ========================================================== */
 
-  // Effect events: read the latest state, never re-run the load.
-  const applyInitialConversations = useEffectEvent((apiConversations: Conversation[]) =>
-    applyLoadedConversations(apiConversations),
-  );
-  const goToLogin = useEffectEvent(() => router.replace("/auth/login"));
-
   useEffect(() => {
     let cancelled = false;
 
@@ -1279,7 +1245,7 @@ const currentUserIdRef = useRef<string | null>(null);
           return;
         }
 
-        return applyInitialConversations(
+        return applyLoadedConversations(
           apiConversations,
         );
       })
@@ -1288,7 +1254,7 @@ const currentUserIdRef = useRef<string | null>(null);
         // instead of showing a broken chat screen.
         if (error instanceof AuthRequiredError) {
           if (!cancelled) {
-            goToLogin();
+            router.replace("/auth/login");
           }
           return;
         }
@@ -1307,6 +1273,8 @@ const currentUserIdRef = useRef<string | null>(null);
     return () => {
       cancelled = true;
     };
+    // We intentionally load once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /* ==========================================================
@@ -1420,16 +1388,16 @@ const currentUserIdRef = useRef<string | null>(null);
   const [isCreateStoryOpen, setIsCreateStoryOpen] = useState(false);
 
   const reloadStories = async () => {
-    return attempt(async () => {
+    try {
       const response = await fetch("/api/stories");
       const result = await response.json().catch(() => null);
 
       if (response.ok && result?.success) {
         setStoryFeed(result.data as StoryFeed);
       }
-    }, (error: unknown) => {
+    } catch (error) {
       console.error("Failed to load stories:", error);
-    });
+    }
   };
 
   // Folders and starred ids (for the ☆ / ★ menu item).
@@ -1518,64 +1486,23 @@ const currentUserIdRef = useRef<string | null>(null);
     }));
   };
 
-  const createStory: CreateStoryDialogProps["onCreate"] = async (story, onProgress) => {
-    // Videos go straight to storage (signed URL), then the path is posted.
-    let videoPath: string | null = null;
+  const createStory: CreateStoryDialogProps["onCreate"] = async (story) => {
+    let response: Response;
 
-    if (story.kind === "video") {
-      const prepared = await apiRequest<{ path: string; signedUrl: string }>(
-        "/api/stories/upload",
-        { method: "POST", body: JSON.stringify({ type: story.file.type, size: story.file.size }) },
-        "Could not start the upload",
-      );
-
-      if (!prepared.ok) {
-        if (prepared.status === 401) {
-          handleSessionExpired();
-          return t("Your session has expired");
-        }
-
-        return prepared.message;
-      }
-
-      const uploaded = await attempt(
-        () => uploadToSignedUrl(prepared.data.signedUrl, story.file, onProgress).then(() => true),
-        () => false,
-      );
-
-      if (!uploaded) {
-        return t("Upload failed. Please try again.");
-      }
-
-      videoPath = prepared.data.path;
-    }
-
-    const sendStory = () => {
-      if (story.kind === "video") {
-        return fetch("/api/stories", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ kind: "video", path: videoPath, durationMs: story.durationMs, caption: story.caption }),
-        });
-      }
-
+    try {
       if (story.kind === "image") {
         const form = new FormData();
         form.append("file", story.file);
         form.append("caption", story.caption);
-        return fetch("/api/stories", { method: "POST", body: form });
+        response = await fetch("/api/stories", { method: "POST", body: form });
+      } else {
+        response = await fetch("/api/stories", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: story.text, background: story.background }),
+        });
       }
-
-      return fetch("/api/stories", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: story.text, background: story.background }),
-      });
-    };
-
-    const response = await attempt(sendStory, () => null);
-
-    if (!response) {
+    } catch {
       return t("Network error. Please try again.");
     }
 
@@ -1939,7 +1866,7 @@ if (loadedMessages) {
   const handleStartConversation = async (
     user: Profile,
   ): Promise<string | void> => {
-    return attempt(async () => {
+    try {
       const response = await fetch("/api/conversations", {
         method: "POST",
         headers: {
@@ -1973,14 +1900,14 @@ if (loadedMessages) {
       setDialogMode(null);
 
       await handleSelectConversation(conversation.id);
-    }, (error: unknown) => {
+    } catch (error) {
       console.error(
         "Failed to start conversation:",
         error,
       );
 
       return "Could not start the conversation";
-    });
+    }
   };
 
   /* ==========================================================
@@ -2060,7 +1987,7 @@ if (loadedMessages) {
   ): Promise<
     { ok: true; data: unknown } | { ok: false; message: string }
   > => {
-    return attempt(async () => {
+    try {
       const response = await fetch(url, {
         ...init,
         headers: init.body
@@ -2079,10 +2006,10 @@ if (loadedMessages) {
       }
 
       return { ok: true, data: result.data };
-    }, (error: unknown) => {
+    } catch (error) {
       console.error(fallbackError, error);
       return { ok: false, message: fallbackError };
-    });
+    }
   };
 
   const handleCreateGroup = async (
@@ -2264,7 +2191,7 @@ const markConversationAsRead = async (
     current[conversationId] ? { ...current, [conversationId]: 0 } : current,
   );
 
-  return attempt(async () => {
+  try {
     const response = await fetch(
       `/api/conversations/${conversationId}/messages`,
       {
@@ -2282,10 +2209,10 @@ const markConversationAsRead = async (
       const errorData =
         await response.json().catch(() => null);
 
-      fail(new Error(
+      throw new Error(
         errorData?.message ||
           "Failed to mark messages as read",
-      ));
+      );
     }
 
     const result = await response.json();
@@ -2317,12 +2244,12 @@ const markConversationAsRead = async (
         }),
       }),
     );
-  }, (error: unknown) => {
+  } catch (error) {
     console.error(
       "Failed to mark messages as read:",
       error,
     );
-  });
+  }
 };
 
   /* ==========================================================
@@ -2401,55 +2328,11 @@ useEffect(() => {
  * - Reply + image
  * ========================================================== */
 
-/** Messages shown before the server saved them, for retry. */
-const pendingSendsRef = useRef(
-  new Map<
-    string,
-    {
-      conversationId: ConversationId;
-      text: string;
-      replyTo?: Message["replyTo"];
-      file?: File;
-      voiceDurationMs?: number;
-      previewUrl: string | null;
-    }
-  >(),
-);
-
-const replacePendingMessage = (
-  conversationId: ConversationId,
-  localId: string,
-  update: (message: Message) => Message | null,
-) => {
-  setMessagesByConversation((currentMessages) => {
-    const list = currentMessages[conversationId] ?? [];
-
-    if (!list.some((message) => message.id === localId)) {
-      return currentMessages;
-    }
-
-    return {
-      ...currentMessages,
-      [conversationId]: list.flatMap((message) => {
-        if (message.id !== localId) return [message];
-        const next = update(message);
-        return next ? [next] : [];
-      }),
-    };
-  });
-};
-
-/**
- * Send a message. It shows up right away ("sending"), then
- * the saved message from the server takes its place. If it
- * fails it stays as "not sent", to retry with a tap.
- */
 const handleSendMessage = async (
   text: string,
   replyTo?: Message["replyTo"],
   file?: File,
   voiceDurationMs?: number,
-  targetConversationId?: ConversationId,
 ) => {
   const trimmedText =
     text.trim();
@@ -2465,66 +2348,14 @@ const handleSendMessage = async (
     return;
   }
 
-  const conversationId = targetConversationId ?? selectedConversationId;
-
-  if (!conversationId) {
-    return;
-  }
-
-  /* --------------------------------------------------------
-   * 2. Show it right away.
-   * -------------------------------------------------------- */
-
-  const localId = `${LOCAL_MESSAGE_PREFIX}${crypto.randomUUID()}`;
-  const createdAt = new Date().toISOString();
-  const isImage = file ? isImageType(file.type) : false;
-  const previewUrl = file && isImage ? URL.createObjectURL(file) : null;
-
-  pendingSendsRef.current.set(localId, {
-    conversationId,
-    text,
-    replyTo,
-    file,
-    voiceDurationMs,
-    previewUrl,
-  });
-
-  const pendingMessage: Message = {
-    id: localId,
-    sender: "me",
-    senderId: currentUserIdRef.current ?? undefined,
-    text: trimmedText,
-    time: new Date(createdAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
-    createdAt,
-    status: "sending",
-    ...(replyTo ? { replyTo } : {}),
-    ...(previewUrl ? { imageUrl: previewUrl } : {}),
-    ...(file && !isImage
-      ? {
-          file: {
-            name: file.name,
-            size: file.size,
-            type: file.type,
-            url: null,
-            voiceDurationMs: voiceDurationMs ?? null,
-          },
-        }
-      : {}),
-  };
-
-  setMessagesByConversation((currentMessages) => ({
-    ...currentMessages,
-    [conversationId]: [...(currentMessages[conversationId] ?? []), pendingMessage],
-  }));
-
-  return attempt(async () => {
+  try {
     let imagePath = "";
     let uploadedFile:
       | { path: string; name: string; size: number; type: string }
       | null = null;
 
     /* ======================================================
-     * 3. UPLOAD ATTACHMENT
+     * 2. UPLOAD ATTACHMENT
      *    Images → message-images, other files → message-files
      * ====================================================== */
 
@@ -2532,14 +2363,16 @@ const handleSendMessage = async (
       const validationError = validateAttachment(file);
 
       if (validationError) {
-        fail(new ApiRequestError(validationError));
+        throw new ApiRequestError(validationError);
       }
 
       const formData = new FormData();
       formData.append("file", file);
 
+      const isImage = isImageType(file.type);
+
       const uploadResponse = await fetch(
-        `/api/conversations/${conversationId}/${isImage ? "image" : "files"}`,
+        `/api/conversations/${selectedConversationId}/${isImage ? "image" : "files"}`,
         {
           method: "POST",
           body: formData,
@@ -2551,13 +2384,13 @@ const handleSendMessage = async (
         .catch(() => null);
 
       if (uploadResponse.status === 401) {
-        fail(new AuthRequiredError("Authentication required"));
+        throw new AuthRequiredError("Authentication required");
       }
 
       if (!uploadResponse.ok || !uploadResult?.data?.path) {
-        fail(new ApiRequestError(
+        throw new ApiRequestError(
           uploadResult?.message || "Failed to upload file",
-        ));
+        );
       }
 
       if (isImage) {
@@ -2568,12 +2401,12 @@ const handleSendMessage = async (
     }
 
     /* ======================================================
-     * 4. CREATE MESSAGE
+     * 3. CREATE MESSAGE
      * ====================================================== */
 
     const response =
       await fetch(
-        `/api/conversations/${conversationId}/messages`,
+        `/api/conversations/${selectedConversationId}/messages`,
         {
           method: "POST",
           headers: {
@@ -2590,8 +2423,12 @@ const handleSendMessage = async (
         },
       );
 
+    /* ======================================================
+     * 4. HANDLE MESSAGE API ERROR
+     * ====================================================== */
+
     if (response.status === 401) {
-      fail(new AuthRequiredError("Authentication required"));
+      throw new AuthRequiredError("Authentication required");
     }
 
     if (!response.ok) {
@@ -2600,17 +2437,25 @@ const handleSendMessage = async (
           .json()
           .catch(() => null);
 
-      fail(new ApiRequestError(
+      throw new ApiRequestError(
         errorData?.message ||
           "Failed to send message",
-      ));
+      );
     }
+
+    /* ======================================================
+     * 5. READ SAVED MESSAGE
+     * ====================================================== */
 
     const result =
       await response.json();
 
     const apiMessage =
       result.data as Message;
+
+    /* ======================================================
+     * 6. KEEP REPLY REFERENCE
+     * ====================================================== */
 
     // The API returns the saved reply preview; fall back to the
     // local one if it is missing.
@@ -2620,23 +2465,28 @@ const handleSendMessage = async (
     };
 
     /* ======================================================
-     * 5. THE SAVED MESSAGE TAKES THE PLACE OF THE LOCAL ONE
+     * 7. UPDATE UI
      * ====================================================== */
 
-    pendingSendsRef.current.delete(localId);
+    setMessagesByConversation(
+  (currentMessages) => {
+    const currentConversationMessages =
+      currentMessages[
+        selectedConversationId
+      ] ?? [];
 
-    setMessagesByConversation((currentMessages) => ({
+    return {
       ...currentMessages,
-      [conversationId]: upsertMessage(
-        (currentMessages[conversationId] ?? []).filter((message) => message.id !== localId),
+
+      [selectedConversationId]: upsertMessage(
+        currentConversationMessages,
         newMessage,
       ),
-    }));
+    };
+  },
+);
 
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-    }
-  }, (error: unknown) => {
+  } catch (error) {
     if (error instanceof AuthRequiredError) {
       handleSessionExpired();
       return;
@@ -2649,36 +2499,10 @@ const handleSendMessage = async (
       );
     }
 
-    replacePendingMessage(conversationId, localId, (message) => ({ ...message, status: "failed" }));
-
     setToast(
       error instanceof Error ? error.message : "Failed to send message",
     );
-  });
-};
-
-/** Tap on "not sent": send it again. */
-const handleRetryMessage = (localId: string) => {
-  const pending = pendingSendsRef.current.get(localId);
-
-  if (!pending) {
-    return;
   }
-
-  pendingSendsRef.current.delete(localId);
-  replacePendingMessage(pending.conversationId, localId, () => null);
-
-  if (pending.previewUrl) {
-    URL.revokeObjectURL(pending.previewUrl);
-  }
-
-  void handleSendMessage(
-    pending.text,
-    pending.replyTo,
-    pending.file,
-    pending.voiceDurationMs,
-    pending.conversationId,
-  );
 };
 
 
@@ -2730,7 +2554,7 @@ const handleSelectFile = (
       return;
     }
 
-    return attempt(async () => {
+    try {
       /**
        * --------------------------------------------------------
        * 2. Update message in backend
@@ -2760,10 +2584,10 @@ const handleSelectFile = (
           .json()
           .catch(() => null);
 
-        fail(new Error(
+        throw new Error(
           errorData?.message ||
             "Failed to edit message",
-        ));
+        );
       }
 
       /**
@@ -2781,9 +2605,9 @@ const handleSelectFile = (
         | undefined;
 
       if (!updatedMessage) {
-        fail(new Error(
+        throw new Error(
           "Message was not updated",
-        ));
+        );
       }
 
       /**
@@ -2818,12 +2642,12 @@ const handleSelectFile = (
           };
         },
       );
-    }, (error: unknown) => {
+    } catch (error) {
       console.error(
         "Failed to edit message:",
         error,
       );
-    });
+    }
   };
 
   /* ==========================================================
@@ -2839,7 +2663,7 @@ const handleSelectFile = (
   ) => {
     const conversationId = selectedConversationId;
 
-    return attempt(async () => {
+    try {
       const response = await fetch(
         `/api/conversations/${conversationId}/messages`,
         {
@@ -2852,7 +2676,7 @@ const handleSelectFile = (
       const result = await response.json().catch(() => null);
 
       if (!response.ok || !result?.success) {
-        fail(new Error(result?.message || "Failed to delete message"));
+        throw new Error(result?.message || "Failed to delete message");
       }
 
       setMessagesByConversation((currentMessages) => ({
@@ -2862,12 +2686,12 @@ const handleSelectFile = (
           result.data as Message,
         ),
       }));
-    }, (error: unknown) => {
+    } catch (error) {
       console.error("Failed to delete message:", error);
       setToast(
         error instanceof Error ? error.message : "Failed to delete message",
       );
-    });
+    }
   };
 
   /* ==========================================================
@@ -3453,43 +3277,15 @@ const handleSelectFile = (
     refreshFriends();
     reloadActivityRef.current();
 
-    return attempt(async () => {
+    try {
       const list = await fetchConversations();
       setConversations(list);
       setUnreadCounts(toUnreadCounts(list, selectedConversationIdRef.current));
       setMentionCounts(toMentionCounts(list, selectedConversationIdRef.current));
-    }, (error: unknown) => {
+    } catch (error) {
       console.error("Failed to reload conversations:", error);
-    });
+    }
   };
-  /* ----------------------------------------------------------
-   * PREFETCH: shortly after start, load the newest chats'
-   * messages in the background, so opening them is instant.
-   * ---------------------------------------------------------- */
-
-  const prefetchRecentChats = useEffectEvent(async () => {
-    const ids = conversations
-      .slice(0, PREFETCH_CHATS)
-      .map((conversation) => conversation.id)
-      .filter((id) => !historyRef.current[id]);
-
-    for (const id of ids) {
-      if (document.hidden || !navigator.onLine) return;
-      await loadMessages(id);
-    }
-  });
-
-  const hasConversations = !isLoadingConversations && conversations.length > 0;
-
-  useEffect(() => {
-    if (!hasConversations) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => void prefetchRecentChats(), PREFETCH_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [hasConversations]);
-
   const refreshEverythingRef = useRef(refreshEverything);
 
   useEffect(() => {
@@ -3529,28 +3325,27 @@ const handleSelectFile = (
   };
 
   const copyPostLink = async (post: ApiPost) => {
-    return attempt(async () => {
+    try {
       await navigator.clipboard.writeText(postLink(window.location.origin, post.id));
       setToast("Link copied");
-    }, () => {
+    } catch {
       setToast("Could not copy the link");
-    });
+    }
   };
 
   const shareElsewhere = async (post: ApiPost) => {
-    return attempt(async () => {
+    try {
       await navigator.share({
         title: t("{name}'s post", { name: post.author.displayName }),
         text: post.caption ?? undefined,
         url: postLink(window.location.origin, post.id),
       });
-    }, () => {
+    } catch {
       // Cancelled by the user: nothing to do.
-    });
+    }
   };
 
   const chatAreaGroupProps = {
-    isLoadingMessages: Boolean(selectedConversationId) && !activeHistory,
     hasOlderMessages: Boolean(activeHistory?.hasMore),
     onOpenPost: (postId: string) => openFeedRoute({ kind: "post", id: postId }),
     isLoadingOlder: Boolean(activeHistory?.loading),
@@ -3796,8 +3591,8 @@ const handleSelectFile = (
           <div className="min-h-0 flex-1">
             {!selectedConversationId ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-(--surface-hover) text-(--primary)">
-                  <MessagesSquare aria-hidden="true" size={30} />
+                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-(--surface-hover) text-2xl">
+                  💬
                 </div>
                 <h2 className="text-base font-semibold text-(--text-primary)">
                   {isLoadingConversations
@@ -3845,7 +3640,6 @@ const handleSelectFile = (
               onSendMessage={
                 handleSendMessage
               }
-              onRetryMessage={handleRetryMessage}
               onEditMessage={
                 handleEditMessage
               }
@@ -3867,8 +3661,8 @@ const handleSelectFile = (
           role="status"
           className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-[130] flex justify-center"
         >
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-3 py-1 text-xs font-semibold text-black shadow-lg">
-            <WifiOff aria-hidden="true" size={14} /> {t("You're offline. Showing what was saved.")}
+          <span className="rounded-full bg-amber-500 px-3 py-1 text-xs font-semibold text-black shadow-lg">
+            📴 {t("You're offline. Showing what was saved.")}
           </span>
         </div>
       )}
@@ -3929,7 +3723,6 @@ const handleSelectFile = (
               onSendMessage={
                 handleSendMessage
               }
-              onRetryMessage={handleRetryMessage}
               onEditMessage={
                 handleEditMessage
               }
@@ -4006,17 +3799,17 @@ const handleSelectFile = (
               <button
                 type="button"
                 onClick={() => void copyPostLink(sharingPost)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-(--surface-hover) px-3 py-1.5 text-xs font-medium text-(--text-primary) hover:brightness-110"
+                className="rounded-lg bg-(--surface-hover) px-3 py-1.5 text-xs font-medium text-(--text-primary) hover:brightness-110"
               >
-                <Link aria-hidden="true" size={14} /> {t("Copy link")}
+                🔗 {t("Copy link")}
               </button>
               {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
                 <button
                   type="button"
                   onClick={() => void shareElsewhere(sharingPost)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-(--surface-hover) px-3 py-1.5 text-xs font-medium text-(--text-primary) hover:brightness-110"
+                  className="rounded-lg bg-(--surface-hover) px-3 py-1.5 text-xs font-medium text-(--text-primary) hover:brightness-110"
                 >
-                  <Share aria-hidden="true" size={14} /> {t("Share via…")}
+                  📤 {t("Share via…")}
                 </button>
               )}
             </>

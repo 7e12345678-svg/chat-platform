@@ -60,31 +60,16 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 
-/** Phone polish: notch-safe layout, fixed scale like a native app. */
+/** Phone polish: notch-safe layout, no zoom on input focus quirks. */
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
   themeColor: "#0b0f14",
   colorScheme: "dark light",
   interactiveWidget: "resizes-content",
 };
 
-
-/**
- * iOS Safari ignores user-scalable=no: stop pinch-zoom (gesture
- * events and two-finger moves) so the app stays at its size.
- */
-const ZOOM_LOCK_SCRIPT = `(function () {
-  var stop = function (event) { event.preventDefault(); };
-  document.addEventListener("gesturestart", stop, { passive: false });
-  document.addEventListener("gesturechange", stop, { passive: false });
-  document.addEventListener("touchmove", function (event) {
-    if (event.touches && event.touches.length > 1) event.preventDefault();
-  }, { passive: false });
-})();`;
 
 /* ============================================================
    ROOT LAYOUT
@@ -117,7 +102,6 @@ export default function RootLayout({
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
-        <script dangerouslySetInnerHTML={{ __html: ZOOM_LOCK_SCRIPT }} />
       </head>
       <body className="min-h-full antialiased">
         {children}

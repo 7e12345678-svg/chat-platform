@@ -1,18 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Camera, ImagePlus, SlidersHorizontal, X } from "lucide-react";
 
 import { PhotoEditor } from "@/components/media/PhotoEditor";
 
-import {
-  MAX_STORY_VIDEO_BYTES,
-  MAX_STORY_VIDEO_SECONDS,
-  STORY_BACKGROUNDS,
-  STORY_VIDEO_TYPES,
-  type StoryBackground,
-} from "@/lib/stories";
-import { readMediaSize } from "@/lib/posts-client";
+import { STORY_BACKGROUNDS, type StoryBackground } from "@/lib/stories";
 import { t } from "@/lib/i18n";
 
 import { STORY_BACKGROUND_CLASSES } from "./storyStyles";
@@ -20,19 +12,13 @@ import { STORY_BACKGROUND_CLASSES } from "./storyStyles";
 export interface CreateStoryDialogProps {
   open: boolean;
   onClose: () => void;
-  /** Resolves to an error message, or null when posted. Videos report upload progress (0–1). */
+  /** Resolves to an error message, or null when posted. */
   onCreate: (
-    story:
-      | { kind: "text"; text: string; background: StoryBackground }
-      | { kind: "image"; file: File; caption: string }
-      | { kind: "video"; file: File; caption: string; durationMs: number },
-    onProgress?: (fraction: number) => void,
+    story: { kind: "text"; text: string; background: StoryBackground } | { kind: "image"; file: File; caption: string },
   ) => Promise<string | null>;
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
-const MEDIA_ACCEPT = `${IMAGE_ACCEPT},${Object.keys(STORY_VIDEO_TYPES).join(",")}`;
 
 export function CreateStoryDialog(props: CreateStoryDialogProps) {
   if (!props.open) {
@@ -51,11 +37,6 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  /** Video length (ms), set once a video is chosen. */
-  const [durationMs, setDurationMs] = useState<number | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
-
-  const isVideo = Boolean(file?.type.startsWith("video/"));
 
   const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
 
@@ -67,41 +48,13 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
 
   const canPost = mode === "text" ? text.trim().length > 0 : file !== null;
 
-  const handleFile = async (selected: File | undefined) => {
+  const handleFile = (selected: File | undefined) => {
     setError(null);
 
     if (!selected) return;
 
-    if (selected.type.startsWith("video/")) {
-      if (!STORY_VIDEO_TYPES[selected.type]) {
-        setError(t("Videos must be MP4, WebM or MOV"));
-        return;
-      }
-
-      if (selected.size > MAX_STORY_VIDEO_BYTES) {
-        setError(t("Videos can be at most 50 MB"));
-        return;
-      }
-
-      const info = await readMediaSize(selected);
-
-      if (!info?.duration || !Number.isFinite(info.duration)) {
-        setError(t("Couldn't read this video. Try another one."));
-        return;
-      }
-
-      if (info.duration > MAX_STORY_VIDEO_SECONDS + 0.5) {
-        setError(t("Videos can be at most {n} seconds", { n: MAX_STORY_VIDEO_SECONDS }));
-        return;
-      }
-
-      setDurationMs(Math.max(1, Math.round(Math.min(info.duration, MAX_STORY_VIDEO_SECONDS) * 1000)));
-      setFile(selected);
-      return;
-    }
-
     if (!selected.type.startsWith("image/")) {
-      setError(t("Choose a photo or video"));
+      setError(t("Choose a photo (JPG, PNG, WebP or GIF)"));
       return;
     }
 
@@ -110,7 +63,6 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
       return;
     }
 
-    setDurationMs(null);
     setFile(selected);
   };
 
@@ -125,14 +77,10 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
     const failure = await onCreate(
       mode === "text"
         ? { kind: "text", text: text.trim(), background }
-        : isVideo && durationMs
-          ? { kind: "video", file: file!, caption: caption.trim(), durationMs }
-          : { kind: "image", file: file!, caption: caption.trim() },
-      (fraction) => setProgress(fraction),
+        : { kind: "image", file: file!, caption: caption.trim() },
     );
 
     setBusy(false);
-    setProgress(null);
 
     if (failure) {
       setError(failure);
@@ -144,7 +92,7 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
 
   const tabClass = (active: boolean) =>
     [
-      "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition",
+      "flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition",
       active ? "bg-(--primary) text-white" : "text-(--text-secondary) hover:bg-(--surface-hover)",
     ].join(" ");
 
@@ -169,7 +117,7 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
             {t("Aa Text")}
           </button>
           <button type="button" role="tab" aria-selected={mode === "image"} className={tabClass(mode === "image")} onClick={() => setMode("image")}>
-            <Camera aria-hidden="true" size={16} /> {t("Photo/video")}
+            📷 Photo
           </button>
         </div>
 
@@ -208,56 +156,36 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
           <>
             {previewUrl ? (
               <div className="relative overflow-hidden rounded-xl bg-black">
-                {isVideo ? (
-                  <video
-                    src={previewUrl}
-                    aria-label={t("Story preview")}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    controls
-                    className="max-h-[50vh] w-full object-contain"
-                  />
-                ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={previewUrl} alt={t("Story preview")} className="max-h-[50vh] w-full object-contain" />
-                )}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={previewUrl} alt={t("Story preview")} className="max-h-[50vh] w-full object-contain" />
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setFile(null);
-                    setDurationMs(null);
-                  }}
-                  aria-label={isVideo ? t("Remove video") : t("Remove photo")}
-                  className="absolute right-2 top-2 rounded-full bg-black/60 p-1.5 text-white"
+                  onClick={() => setFile(null)}
+                  aria-label={t("Remove photo")}
+                  className="absolute right-2 top-2 rounded-full bg-black/60 px-2 py-1 text-xs text-white"
                 >
-                  <X aria-hidden="true" size={14} />
+                  ✕
                 </button>
-                {file && !isVideo && file.type !== "image/gif" && (
+                {file && file.type !== "image/gif" && (
                   <button
                     type="button"
                     onClick={() => setEditing(true)}
-                    className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white"
+                    className="absolute bottom-2 right-2 rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white"
                   >
-                    <SlidersHorizontal aria-hidden="true" size={12} /> {t("Edit")}
+                    ✏️ {t("Edit")}
                   </button>
                 )}
               </div>
             ) : (
               <label className="flex aspect-[9/14] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-(--border) text-sm text-(--text-secondary) hover:bg-(--surface-hover)">
-                <ImagePlus aria-hidden="true" size={32} className="text-(--primary)" />
-                {t("Choose a photo or video")}
-                <span className="text-xs text-(--text-muted)">
-                  {t("Videos up to {n} seconds · 50 MB", { n: MAX_STORY_VIDEO_SECONDS })}
-                </span>
+                <span className="text-3xl">📷</span>
+                {t("Choose a photo")}
                 <input
                   type="file"
-                  accept={MEDIA_ACCEPT}
-                  aria-label={t("Story photo or video")}
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  aria-label={t("Story photo")}
                   className="sr-only"
-                  onChange={(event) => void handleFile(event.target.files?.[0])}
+                  onChange={(event) => handleFile(event.target.files?.[0])}
                 />
               </label>
             )}
@@ -294,11 +222,7 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
             disabled={!canPost || busy}
             className="rounded-xl bg-(--primary) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy && progress !== null && progress < 1
-              ? t("Uploading… {n}%", { n: Math.round(progress * 100) })
-              : busy
-                ? t("Posting…")
-                : t("Share story")}
+            {busy ? t("Posting…") : t("Share story")}
           </button>
         </div>
       </form>

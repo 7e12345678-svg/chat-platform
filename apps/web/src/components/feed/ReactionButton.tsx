@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ChevronDown, Heart } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { POST_REACTIONS, type PostReaction } from "@/lib/posts-shared";
@@ -113,7 +112,7 @@ export function ReactionButton({ value, onChange, compact = false }: ReactionBut
               ].join(" ")
         }
       >
-        {value ? <span aria-hidden="true">{value}</span> : <Heart aria-hidden="true" size={compact ? 26 : 18} />}
+        <span aria-hidden="true">{value ?? "🤍"}</span>
         {!compact && (value ? t(LABELS[value]) : t("Like"))}
       </button>
 
@@ -124,7 +123,7 @@ export function ReactionButton({ value, onChange, compact = false }: ReactionBut
           onClick={() => setOpen((current) => !current)}
           className="rounded-lg px-1.5 text-xs text-(--text-muted) hover:bg-(--surface-hover)"
         >
-          <ChevronDown aria-hidden="true" size={14} />
+          ▾
         </button>
       )}
     </div>

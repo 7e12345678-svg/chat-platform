@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, Bell, BellOff, Check, ChevronRight, FolderInput, Newspaper, Pencil, Pin, Search, SearchX, SquarePen, Star, X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { usePullToRefresh } from "@/components/ui/usePullToRefresh";
@@ -153,27 +152,25 @@ function ChatMenu({
       {view === "main" && (
         <>
           <button type="button" role="menuitem" className={menuItemClass} onClick={() => choose({ pinned: !settings.pinnedAt })}>
-            <Pin aria-hidden="true" size={16} /> {settings.pinnedAt ? t("Unpin") : t("Pin to top")}
+            📌 {settings.pinnedAt ? t("Unpin") : t("Pin to top")}
           </button>
 
           {muted ? (
             <button type="button" role="menuitem" className={menuItemClass} onClick={() => choose({ muteMinutes: null })}>
-              <Bell aria-hidden="true" size={16} /> {t("Unmute")}
+              🔔 {t("Unmute")}
             </button>
           ) : (
             <button type="button" role="menuitem" className={menuItemClass} onClick={() => setView("mute")}>
-              <BellOff aria-hidden="true" size={16} /> <span className="flex-1">{t("Mute notifications")}</span>
-              <ChevronRight aria-hidden="true" size={14} />
+              🔕 {t("Mute notifications")} ›
             </button>
           )}
 
           <button type="button" role="menuitem" className={menuItemClass} onClick={() => setView("folder")}>
-            <FolderInput aria-hidden="true" size={16} /> <span className="flex-1">{t("Move to folder")}</span>
-            <ChevronRight aria-hidden="true" size={14} />
+            🗂️ {t("Move to folder")} ›
           </button>
 
           <button type="button" role="menuitem" className={menuItemClass} onClick={() => choose({ archived: !settings.archivedAt })}>
-            <Archive aria-hidden="true" size={16} /> {settings.archivedAt ? t("Unarchive") : t("Archive")}
+            🗄️ {settings.archivedAt ? t("Unarchive") : t("Archive")}
           </button>
         </>
       )}
@@ -205,14 +202,14 @@ function ChatMenu({
               className={menuItemClass}
               onClick={() => choose({ folderId: folder.id })}
             >
-              <span className="w-4">{settings.folderId === folder.id && <Check aria-hidden="true" size={16} />}</span>
+              <span className="w-4">{settings.folderId === folder.id ? "✓" : ""}</span>
               {folder.name}
             </button>
           ))}
 
           {settings.folderId && (
             <button type="button" role="menuitem" className={menuItemClass} onClick={() => choose({ folderId: null })}>
-              <X aria-hidden="true" size={16} /> {t("Remove from folder")}
+              ✕ {t("Remove from folder")}
             </button>
           )}
         </>
@@ -352,7 +349,7 @@ export function ConversationList({
       badge: unreadIn((id) => settingsOf(id).folderId === folder.id && !settingsOf(id).archivedAt),
     })),
     ...(archivedCount > 0 || activeTab === "archived"
-      ? [{ id: "archived", label: t("Archived"), badge: 0 }]
+      ? [{ id: "archived", label: `🗄️ ${t("Archived")}`, badge: 0 }]
       : []),
   ];
 
@@ -377,7 +374,7 @@ export function ConversationList({
               onClick={onOpenSearch}
               className={iconButtonClass}
             >
-              <Search aria-hidden="true" size={20} />
+              🔍
             </button>
           )}
 
@@ -389,7 +386,7 @@ export function ConversationList({
               onClick={onOpenFeed}
               className={`${iconButtonClass} md:hidden`}
             >
-              <Newspaper aria-hidden="true" size={20} />
+              📰
             </button>
           )}
 
@@ -401,7 +398,7 @@ export function ConversationList({
               onClick={onOpenStarred}
               className={iconButtonClass}
             >
-              <Star aria-hidden="true" size={20} />
+              ⭐
             </button>
           )}
 
@@ -410,9 +407,9 @@ export function ConversationList({
             aria-label={t("New message")}
             title={t("New message")}
             onClick={onNewConversation}
-            className={iconButtonClass}
+            className={`${iconButtonClass} text-lg`}
           >
-            <SquarePen aria-hidden="true" size={20} />
+            +
           </button>
         </div>
       </header>
@@ -476,7 +473,7 @@ export function ConversationList({
             onClick={onManageFolders}
             className="shrink-0 rounded-full px-2 py-1 text-xs text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-primary)"
           >
-            <Pencil aria-hidden="true" size={14} />
+            ✎
           </button>
         )}
       </div>
@@ -489,7 +486,7 @@ export function ConversationList({
           </div>
         ) : visibleConversations.length === 0 ? (
           <div className="px-3 py-8 text-center">
-            <SearchX aria-hidden="true" size={32} className="mx-auto text-(--text-muted)" />
+            <div className="text-2xl">⌕</div>
 
             <p className="mt-2 text-sm font-medium text-(--text-primary)">
               {searchQuery.trim()
@@ -555,8 +552,8 @@ export function ConversationList({
                         >
                           <span className="truncate">{conversation.name}</span>
                           {muted && (
-                            <span aria-label={t("Muted")} title={t("Muted")} className="shrink-0 text-(--text-muted)">
-                              <BellOff aria-hidden="true" size={13} />
+                            <span aria-label={t("Muted")} title={t("Muted")} className="shrink-0 text-[11px]">
+                              🔕
                             </span>
                           )}
                         </p>
@@ -607,8 +604,8 @@ export function ConversationList({
                             </span>
                           ) : (
                             settings.pinnedAt && (
-                              <span aria-label={t("Pinned")} title={t("Pinned")} className="text-(--text-muted)">
-                                <Pin aria-hidden="true" size={13} className="rotate-45" />
+                              <span aria-label={t("Pinned")} title={t("Pinned")} className="text-[11px]">
+                                📌
                               </span>
                             )
                           )}

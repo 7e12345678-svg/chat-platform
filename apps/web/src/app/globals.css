@@ -151,19 +151,6 @@
 
 html {
   min-height: 100%;
-  /* No double-tap zoom; text keeps its size when the phone turns. */
-  touch-action: manipulation;
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-}
-
-/* iOS zooms into fields with text under 16px when they get focus. */
-@media (max-width: 767px) {
-  input,
-  textarea,
-  select {
-    font-size: 16px !important;
-  }
 }
 
 body {

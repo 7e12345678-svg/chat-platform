@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { getBlockedUserIds } from "@/lib/chat/blocks";
-import { isUuid, mapProfileRow, PROFILE_SELECT, type Profile, type ProfileRow } from "@/lib/profiles/profile";
+import { mapProfileRow, PROFILE_SELECT, type Profile, type ProfileRow } from "@/lib/profiles/profile";
 
 /* ============================================================
  * STORIES
@@ -15,17 +15,6 @@ import { isUuid, mapProfileRow, PROFILE_SELECT, type Profile, type ProfileRow } 
 
 export const STORY_BUCKET = "stories";
 export const MAX_STORY_IMAGE_BYTES = 10 * 1024 * 1024;
-export const MAX_STORY_VIDEO_BYTES = 50 * 1024 * 1024;
-export const MAX_STORY_VIDEO_SECONDS = 60;
-
-/** Video upload types → file extension. */
-export const STORY_VIDEO_TYPES: Record<string, string> = {
-  "video/mp4": "mp4",
-  "video/webm": "webm",
-  "video/quicktime": "mov",
-};
-
-export type StoryKind = "image" | "text" | "video";
 export const STORY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const SIGNED_URL_SECONDS = 60 * 60;
 
@@ -40,60 +29,23 @@ export const TextStorySchema = z.object({
 
 export const StoryCaptionSchema = z.string().trim().max(500, "At most 500 characters");
 
-/** Ask for a signed upload URL for a story video. */
-export const StoryUploadSchema = z.object({
-  type: z.string(),
-  size: z.number().int(),
-});
-
-/** Validation message for a story video, or null when fine. */
-export function storyVideoProblem(file: { type: string; size: number }): string | null {
-  if (!STORY_VIDEO_TYPES[file.type]) return "Videos must be MP4, WebM or MOV";
-  if (file.size <= 0) return "This file is empty";
-  if (file.size > MAX_STORY_VIDEO_BYTES) return "Videos can be at most 50 MB";
-  return null;
-}
-
-/** POST /api/stories (JSON) for an uploaded video. */
-export const VideoStorySchema = z.object({
-  kind: z.literal("video"),
-  path: z.string().max(200),
-  durationMs: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_STORY_VIDEO_SECONDS * 1000 + 999, `Videos can be at most ${MAX_STORY_VIDEO_SECONDS} seconds`),
-  caption: StoryCaptionSchema.optional().default(""),
-});
-
-/** "<me>/<uuid>.<mp4|webm|mov>": a video in my own folder. */
-export function isOwnStoryVideoPath(path: string, userId: string): boolean {
-  const match = /^([0-9a-f-]{36})\/([0-9a-f-]{36})\.(mp4|webm|mov)$/.exec(path);
-  return Boolean(match && match[1] === userId && isUuid(match[2]));
-}
-
 export interface StoryRow {
   id: string;
   user_id: string;
-  kind: StoryKind;
-  /** Photo or video path in the "stories" bucket. */
+  kind: "image" | "text";
   image_path: string | null;
   text: string | null;
   background: string | null;
-  duration_ms: number | null;
   created_at: string;
   expires_at: string;
 }
 
-export const STORY_SELECT = "id, user_id, kind, image_path, text, background, duration_ms, created_at, expires_at";
+export const STORY_SELECT = "id, user_id, kind, image_path, text, background, created_at, expires_at";
 
 export interface ApiStory {
   id: string;
-  kind: StoryKind;
+  kind: "image" | "text";
   imageUrl: string | null;
-  /** Video stories: signed video URL and length. */
-  videoUrl?: string | null;
-  durationMs?: number | null;
   text: string | null;
   background: StoryBackground;
   createdAt: string;
@@ -327,12 +279,10 @@ export async function loadStoryFeed(supabase: SupabaseClient, userId: string): P
     }
 
     const mine = row.user_id === userId;
-    const mediaUrl = row.image_path ? (urls.get(row.image_path) ?? null) : null;
     const story: ApiStory = {
       id: row.id,
       kind: row.kind,
-      imageUrl: row.kind === "video" ? null : mediaUrl,
-      ...(row.kind === "video" ? { videoUrl: mediaUrl, durationMs: row.duration_ms } : {}),
+      imageUrl: row.image_path ? (urls.get(row.image_path) ?? null) : null,
       text: row.text,
       background: toBackground(row.background),
       createdAt: row.created_at,

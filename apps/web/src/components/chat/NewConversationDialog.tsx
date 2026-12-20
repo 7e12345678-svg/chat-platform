@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -292,7 +291,7 @@ function NewConversationDialogContent({
             aria-label={t("Close")}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-lg text-(--text-muted) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary) disabled:opacity-40"
           >
-            <X aria-hidden="true" size={18} />
+            ×
           </button>
         </div>
 
@@ -374,7 +373,7 @@ function NewConversationDialogContent({
                   >
                     {user.displayName}
                     <span aria-hidden="true" className="text-(--text-muted)">
-                      <X aria-hidden="true" size={14} />
+                      ×
                     </span>
                   </button>
                 </li>
@@ -457,7 +456,7 @@ function NewConversationDialogContent({
                         : "border-(--border)",
                     ].join(" ")}
                   >
-                    {isSelected && <Check aria-hidden="true" size={12} strokeWidth={3} />}
+                    {isSelected ? "✓" : ""}
                   </span>
                 )}
               </button>

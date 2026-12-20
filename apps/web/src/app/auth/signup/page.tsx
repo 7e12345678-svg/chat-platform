@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { FormEvent, useState } from "react";
-import { MonitorSmartphone, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 
 export default function SignupPage() {
   const [displayName, setDisplayName] = useState("");
@@ -137,8 +136,8 @@ export default function SignupPage() {
             {/* Feature cards */}
             <div className="mt-10 grid max-w-xl grid-cols-2 gap-4">
               <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4 backdrop-blur-xl">
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-300">
-                  <Zap aria-hidden="true" size={20} />
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-lg text-blue-300">
+                  ✦
                 </div>
 
                 <p className="text-sm font-semibold">Real-time</p>
@@ -148,8 +147,8 @@ export default function SignupPage() {
               </div>
 
               <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4 backdrop-blur-xl">
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-300">
-                  <ShieldCheck aria-hidden="true" size={20} />
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-lg text-blue-300">
+                  ◇
                 </div>
 
                 <p className="text-sm font-semibold">Secure</p>
@@ -159,8 +158,8 @@ export default function SignupPage() {
               </div>
 
               <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4 backdrop-blur-xl">
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-300">
-                  <RefreshCw aria-hidden="true" size={20} />
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-lg text-blue-300">
+                  ◉
                 </div>
 
                 <p className="text-sm font-semibold">Connected</p>
@@ -170,8 +169,8 @@ export default function SignupPage() {
               </div>
 
               <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4 backdrop-blur-xl">
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-300">
-                  <MonitorSmartphone aria-hidden="true" size={20} />
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-lg text-blue-300">
+                  ▣
                 </div>
 
                 <p className="text-sm font-semibold">Multi-platform</p>

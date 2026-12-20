@@ -16,7 +16,7 @@
  * (src/lib/offline.ts).
  * ============================================================ */
 
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v1";
 const PAGE_CACHE = `page-${CACHE_VERSION}`;
 const API_CACHE = `api-${CACHE_VERSION}`;
 const MEDIA_CACHE = `media-${CACHE_VERSION}`;
@@ -75,38 +75,20 @@ async function networkFirst(request, cacheName, cacheKey = request) {
   }
 }
 
-/** Keep a copy; a full storage quota or odd response never breaks the photo. */
-async function keepMediaCopy(cache, request, response) {
-  try {
-    await cache.put(request, response);
+/** Photos: the copy if there is one, else the network (kept). */
+async function cacheFirstMedia(request) {
+  const cache = await caches.open(MEDIA_CACHE);
+  const copy = await cache.match(request);
+  if (copy) return copy;
+
+  const response = await fetch(request);
+
+  // Opaque (no-cors) image answers can't be checked: keep those too.
+  if (response.ok || response.type === "opaque") {
+    await cache.put(request, response.clone());
     const keys = await cache.keys();
     // Oldest first: forget the extras.
     await Promise.all(keys.slice(0, Math.max(0, keys.length - MEDIA_LIMIT)).map((key) => cache.delete(key)));
-  } catch {
-    // Not kept: the photo still shows.
-  }
-}
-
-/** Photos: the copy if there is one, else the network (kept). */
-async function cacheFirstMedia(event) {
-  const { request } = event;
-  let cache = null;
-
-  try {
-    cache = await caches.open(MEDIA_CACHE);
-    const copy = await cache.match(request);
-    if (copy) return copy;
-  } catch {
-    cache = null;
-  }
-
-  // Storage allows CORS: a readable answer can be checked and kept
-  // (an opaque one can't). Fall back to the page's own request.
-  const response = await fetch(request.url, { mode: "cors", credentials: "omit" }).catch(() => fetch(request));
-
-  // Only complete answers are kept.
-  if (cache && response.ok && response.status === 200) {
-    event.waitUntil(keepMediaCopy(cache, request, response.clone()));
   }
 
   return response;
@@ -154,7 +136,7 @@ self.addEventListener("fetch", (event) => {
 
   // Photos and avatars from Supabase Storage (not videos: too big).
   if (request.destination === "image" && url.pathname.includes("/storage/v1/")) {
-    event.respondWith(cacheFirstMedia(event));
+    event.respondWith(cacheFirstMedia(request));
   }
 });
 

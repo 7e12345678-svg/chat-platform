@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { LockKeyhole, MonitorSmartphone, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 
 import { clearOfflineData } from "@/lib/offline";
 
@@ -172,22 +171,22 @@ password,
             <div className="mt-10 grid max-w-xl grid-cols-2 gap-4">
               {[
                 {
-                  Icon: Zap,
+                  icon: "✦",
                   title: "Real-time",
                   text: "Instant conversations",
                 },
                 {
-                  Icon: ShieldCheck,
+                  icon: "◈",
                   title: "Secure",
                   text: "Protected sessions",
                 },
                 {
-                  Icon: RefreshCw,
+                  icon: "◉",
                   title: "Connected",
                   text: "Stay in sync",
                 },
                 {
-                  Icon: MonitorSmartphone,
+                  icon: "▣",
                   title: "Multi-platform",
                   text: "Web, mobile, desktop",
                 },
@@ -196,8 +195,8 @@ password,
                   key={item.title}
                   className="rounded-2xl border border-white/8 bg-white/[0.035] p-4 backdrop-blur-xl"
                 >
-                  <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-300">
-                    <item.Icon aria-hidden="true" size={20} />
+                  <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-lg text-blue-300">
+                    {item.icon}
                   </div>
 
                   <p className="text-sm font-semibold">{item.title}</p>
@@ -241,7 +240,7 @@ password,
                   </p>
 
                   <h1 className="text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">
-                    Welcome back
+                    Welcome back 👋
                   </h1>
 
                   <p className="mt-3 text-sm leading-6 text-white/45 sm:text-base">
@@ -259,9 +258,8 @@ password,
 
               {mfaStep ? (
                 <form onSubmit={handleVerifyCode} className="space-y-5">
-                  <div className="flex items-start gap-2.5 rounded-2xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-sm text-blue-100">
-                    <LockKeyhole aria-hidden="true" size={18} className="mt-0.5 shrink-0" />
-                    Two-factor login is on. Open your authenticator app and enter the 6-digit code.
+                  <div className="rounded-2xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-sm text-blue-100">
+                    🔐 Two-factor login is on. Open your authenticator app and enter the 6-digit code.
                   </div>
 
                   <div>

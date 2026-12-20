@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarClock, Clapperboard, FileText, ImagePlus, Play, Plus, Send, SlidersHorizontal, X } from "lucide-react";
 
 import { PhotoEditor } from "@/components/media/PhotoEditor";
 import { Avatar } from "@/components/ui/Avatar";
@@ -254,12 +253,11 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
                   setError(null);
                 }}
                 className={[
-                  "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium",
+                  "rounded-md px-2.5 py-1 text-xs font-medium",
                   isReel === reelTab ? "bg-(--primary) text-white" : "text-(--text-secondary) hover:bg-(--surface-hover)",
                 ].join(" ")}
               >
-                {reelTab ? <Clapperboard aria-hidden="true" size={14} /> : <FileText aria-hidden="true" size={14} />}
-                {reelTab ? t("Reel") : t("Post")}
+                {reelTab ? `🎬 ${t("Reel")}` : `📝 ${t("Post")}`}
               </button>
             ))}
           </div>
@@ -268,9 +266,9 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
             onClick={requestClose}
             disabled={busy}
             aria-label={t("Close")}
-            className="rounded-md p-1.5 text-(--text-muted) hover:bg-(--surface-hover)"
+            className="rounded-md px-2 py-1 text-(--text-muted) hover:bg-(--surface-hover)"
           >
-            <X aria-hidden="true" size={18} />
+            ✕
           </button>
         </div>
 
@@ -286,8 +284,8 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
                 disabled={busy}
                 className="mt-0.5 rounded-md border border-(--border) bg-(--background) px-2 py-0.5 text-xs text-(--text-secondary)"
               >
-                <option value="friends">{t("Friends")}</option>
-                <option value="public">{t("Public")}</option>
+                <option value="friends">👥 {t("Friends")}</option>
+                <option value="public">🌍 {t("Public")}</option>
               </select>
             </div>
           </div>
@@ -311,9 +309,7 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
                   {file.type.startsWith("video/") ? (
                     <>
                       <video src={previews[index]} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-                      <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 rounded bg-black/60 px-1.5 text-[11px] text-white">
-                        <Play aria-hidden="true" size={10} fill="currentColor" /> {t("Video")}
-                      </span>
+                      <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-[11px] text-white">▶ {t("Video")}</span>
                     </>
                   ) : (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -326,7 +322,7 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
                       aria-label={t("Edit {name}", { name: file.name })}
                       className="absolute bottom-1 right-1 flex h-7 items-center gap-1 rounded-full bg-black/70 px-2 text-[11px] font-medium text-white"
                     >
-                      <SlidersHorizontal aria-hidden="true" size={12} /> {t("Edit")}
+                      ✏️ {t("Edit")}
                     </button>
                   )}
                   {!busy && (
@@ -334,9 +330,9 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
                       type="button"
                       onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}
                       aria-label={t("Remove {name}", { name: file.name })}
-                      className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white"
+                      className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs text-white"
                     >
-                      <X aria-hidden="true" size={14} />
+                      ✕
                     </button>
                   )}
                 </div>
@@ -351,7 +347,7 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
               disabled={busy}
               className="flex aspect-[16/9] w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-(--border) text-sm text-(--text-secondary) hover:bg-(--surface-hover)"
             >
-              {isReel ? <Clapperboard aria-hidden="true" size={32} className="text-(--primary)" /> : <ImagePlus aria-hidden="true" size={32} className="text-(--primary)" />}
+              <span className="text-3xl">{isReel ? "🎬" : "🖼️"}</span>
               {isReel ? t("Choose a video") : t("Add photos or videos")}
               <span className="text-xs text-(--text-muted)">
                 {isReel
@@ -399,14 +395,13 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
               <legend className="px-1 text-xs font-medium text-(--text-muted)">{t("When to share")}</legend>
               {(
                 [
-                  ["now", t("Share now"), Send],
-                  ["schedule", t("Schedule for later"), CalendarClock],
-                  ["draft", t("Save as draft"), FileText],
+                  ["now", `🚀 ${t("Share now")}`],
+                  ["schedule", `🕒 ${t("Schedule for later")}`],
+                  ["draft", `📝 ${t("Save as draft")}`],
                 ] as const
-              ).map(([value, label, Icon]) => (
+              ).map(([value, label]) => (
                 <label key={value} className="flex items-center gap-2 text-sm text-(--text-primary)">
                   <input type="radio" name="publish" checked={mode === value} onChange={() => setMode(value)} className="accent-(--primary)" />
-                  <Icon aria-hidden="true" size={16} className="text-(--text-muted)" />
                   {label}
                 </label>
               ))}
@@ -431,20 +426,20 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
                 aria-label={t("Draft or schedule")}
                 title={t("Draft or schedule")}
                 className={[
-                  "rounded-xl p-2 hover:bg-(--surface-hover)",
+                  "rounded-xl px-3 py-2 text-sm hover:bg-(--surface-hover)",
                   mode === "now" ? "text-(--text-secondary)" : "text-(--primary)",
                 ].join(" ")}
               >
-                <CalendarClock aria-hidden="true" size={20} />
+                🕒
               </button>
             )}
             {!isReel && files.length > 0 && files.length < MAX_POST_MEDIA && !busy && (
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
-                className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm text-(--text-secondary) hover:bg-(--surface-hover)"
+                className="rounded-xl px-3 py-2 text-sm text-(--text-secondary) hover:bg-(--surface-hover)"
               >
-                <Plus aria-hidden="true" size={16} /> {t("Add more")}
+                ➕ {t("Add more")}
               </button>
             )}
             <button

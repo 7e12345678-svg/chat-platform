@@ -1,16 +1,13 @@
 "use client";
 
-import { ArrowDown, ArrowLeft, Ban, Check, CheckCheck, ChevronDown, ChevronUp, CircleAlert, Clock, FileText, Flag, Forward, Heart, MessageCircle, Pencil, Phone, Pin, Reply, Search, Star, Trash2, Video, X } from "lucide-react";
 import {
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
-import { attempt } from "@/lib/attempt";
 import { formatFileSize } from "@/lib/chat/attachments";
 import {
   MessageComposer,
@@ -20,7 +17,7 @@ import { AudioPlayer } from "@/components/chat/AudioPlayer";
 import { splitMentions } from "@/lib/chat/mentions";
 import { parseFormatting, type FormatNode } from "@/lib/chat/format";
 import { findFirstUrl } from "@/lib/chat/format";
-import { describeMessageForPreview, isPendingMessage } from "@/lib/chat/messages";
+import { describeMessageForPreview } from "@/lib/chat/messages";
 import type { ApiPoll, PollInput } from "@/lib/chat/rich";
 import { describeCall, type CallInfo } from "@/lib/calls/call-info";
 import { describeStoryRef, type ApiStoryRef } from "@/lib/chat/story-ref";
@@ -103,8 +100,7 @@ export interface Message {
   /** Reply / reaction to a story. */
   storyRef?: ApiStoryRef;
 
-  /** sending / failed: shown before the server saved it. */
-  status?: "sending" | "failed" | "sent" | "delivered" | "read";
+  status?: "sent" | "delivered" | "read";
 
   replyTo?: MessageReply;
   
@@ -228,12 +224,6 @@ presence?: UserPresence;
   replyTo?: MessageReply,
   file?:File,
 ) => void;
-
-/** Send a message that failed again (by its local id). */
-onRetryMessage?: (messageId: string) => void;
-
-/** First page not loaded yet: show placeholders, not "no messages". */
-isLoadingMessages?: boolean;
 
 onEditMessage: (
   messageId: string,
@@ -453,8 +443,6 @@ export function ChatArea({
   isTyping = false,
   onBack,
   onSendMessage,
-  onRetryMessage,
-  isLoadingMessages = false,
   onEditMessage,
   onDeleteMessage,
   onTypingChange,
@@ -762,7 +750,12 @@ useEffect(() => {
   // wait until this chat's first messages are in, then go.
   const hasMessages = messages.length > 0;
 
-  const focusOnMessage = useEffectEvent((target: string) => {
+  useEffect(() => {
+    if (!focusMessageId || !hasMessages) {
+      return;
+    }
+
+    const target = focusMessageId;
     onFocusHandled?.();
 
     void (async () => {
@@ -775,12 +768,7 @@ useEffect(() => {
         window.setTimeout(() => element?.classList.remove("message-flash"), 1600);
       });
     })();
-  });
-
-  useEffect(() => {
-    if (focusMessageId && hasMessages) {
-      focusOnMessage(focusMessageId);
-    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusMessageId, hasMessages]);
 
   const closeSearch = () => {
@@ -902,7 +890,7 @@ const getReactionsApiUrl = (
 const loadMessageReactions = async (
   messageId: string,
 ) => {
-  return attempt(async () => {
+  try {
     const response = await fetch(
       getReactionsApiUrl(messageId),
       {
@@ -927,12 +915,12 @@ const loadMessageReactions = async (
         ? result.data
         : [],
     }));
-  }, (error: unknown) => {
+  } catch (error) {
     console.error(
       "Failed to load message reactions:",
       error,
     );
-  });
+  }
 };
 
 /* ==========================================================
@@ -999,7 +987,7 @@ const handleReaction = async (
   messageId: string,
   emoji: string,
 ) => {
-  await attempt(async () => {
+  try {
     const currentReactions =
       reactions[messageId] ?? [];
 
@@ -1040,21 +1028,22 @@ const handleReaction = async (
         "Reaction request failed:",
         result,
       );
-    } else {
-      await loadMessageReactions(
-        messageId,
-      );
+
+      return;
     }
-  }, (error: unknown) => {
+
+    await loadMessageReactions(
+      messageId,
+    );
+  } catch (error) {
     console.error(
       "Failed to update reaction:",
       error,
     );
-  });
-
-  // Always close the menus (no try/finally: the React Compiler skips it).
-  setActiveMessageId(null);
-  setReactionMessageId(null);
+  } finally {
+    setActiveMessageId(null);
+    setReactionMessageId(null);
+  }
 };
 
 
@@ -1294,7 +1283,7 @@ useEffect(() => {
           md:hidden
         "
       >
-        <ArrowLeft aria-hidden="true" size={20} />
+        ←
       </button>
     )}
 
@@ -1365,7 +1354,7 @@ useEffect(() => {
       title={t("Search in conversation")}
       className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
     >
-      <Search aria-hidden="true" size={18} />
+      ⌕
     </button>
 
     {/* --------------------------------------------------------
@@ -1381,7 +1370,7 @@ useEffect(() => {
           title={t("Group voice call")}
           className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
         >
-          <Phone aria-hidden="true" size={18} />
+          ☎
         </button>
         <button
           type="button"
@@ -1390,7 +1379,7 @@ useEffect(() => {
           title={t("Group video call")}
           className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
         >
-          <Video aria-hidden="true" size={18} />
+          ▣
         </button>
       </>
     )}
@@ -1404,7 +1393,7 @@ useEffect(() => {
           title={t("Voice call")}
           className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
         >
-          <Phone aria-hidden="true" size={18} />
+          ☎
         </button>
 
         <button
@@ -1414,7 +1403,7 @@ useEffect(() => {
           title={t("Video call")}
           className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
         >
-          <Video aria-hidden="true" size={18} />
+          ▣
         </button>
       </>
     )}
@@ -1462,7 +1451,7 @@ useEffect(() => {
         aria-label={t("Go to pinned message")}
         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1 py-1 text-left hover:bg-(--surface-hover)"
       >
-        <Pin aria-hidden="true" size={16} className="shrink-0 text-(--primary)" />
+        <span aria-hidden="true" className="text-sm">📌</span>
         <span className="min-w-0">
           <span className="block text-[11px] font-semibold text-(--primary)">
             {t("Pinned message")}
@@ -1484,7 +1473,7 @@ useEffect(() => {
           title={t("Unpin")}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-primary)"
         >
-          <X aria-hidden="true" size={16} />
+          ×
         </button>
       )}
     </div>
@@ -1538,9 +1527,9 @@ useEffect(() => {
         onClick={() =>
           setMatchFromEnd((current) => (current + 1) % searchMatches.length)
         }
-        className="flex h-8 w-8 items-center justify-center rounded-lg text-(--text-secondary) hover:bg-(--surface-hover) disabled:opacity-40"
+        className="h-8 w-8 rounded-lg text-(--text-secondary) hover:bg-(--surface-hover) disabled:opacity-40"
       >
-        <ChevronUp aria-hidden="true" size={18} />
+        ↑
       </button>
       <button
         type="button"
@@ -1551,17 +1540,17 @@ useEffect(() => {
             (current) => (current - 1 + searchMatches.length) % searchMatches.length,
           )
         }
-        className="flex h-8 w-8 items-center justify-center rounded-lg text-(--text-secondary) hover:bg-(--surface-hover) disabled:opacity-40"
+        className="h-8 w-8 rounded-lg text-(--text-secondary) hover:bg-(--surface-hover) disabled:opacity-40"
       >
-        <ChevronDown aria-hidden="true" size={18} />
+        ↓
       </button>
       <button
         type="button"
         aria-label={t("Close search")}
         onClick={closeSearch}
-        className="flex h-8 w-8 items-center justify-center rounded-lg text-(--text-muted) hover:bg-(--surface-hover)"
+        className="h-8 w-8 rounded-lg text-(--text-muted) hover:bg-(--surface-hover)"
       >
-        <X aria-hidden="true" size={16} />
+        ×
       </button>
     </div>
   )}
@@ -1605,22 +1594,11 @@ useEffect(() => {
 )}
 
 <div className="space-y-1">
-  {messages.length === 0 && isLoadingMessages ? (
-    <div role="status" aria-label={t("Loading messages…")} className="space-y-3 px-1 py-4">
-      {[56, 72, 40, 64, 48].map((width, index) => (
-        <div key={index} className={["flex", index % 2 ? "justify-end" : "justify-start"].join(" ")}>
-          <div
-            className="h-9 animate-pulse rounded-2xl bg-(--surface-hover)"
-            style={{ width: `${width}%`, maxWidth: 360 }}
-          />
-        </div>
-      ))}
-    </div>
-  ) : messages.length === 0 ? (
+  {messages.length === 0 ? (
    <div className="flex min-h-[320px] items-center justify-center px-6 transition-all duration-200">
       <div className="flex flex-col items-center text-center animate-in fade-in zoom-in-95 duration-200">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[var(--surface-hover)] text-2xl shadow-sm transition-transform duration-200 hover:scale-[1.04] hover:shadow-md">
-          <MessageCircle aria-hidden="true" size={28} className="text-(--primary)" />
+          💬
       </div>
 
         <h3 className="mt-4 text-base font-semibold text-[var(--text-primary)] transition-all duration-200">
@@ -1754,11 +1732,11 @@ useEffect(() => {
             {message.forwarded && !message.deleted && (
               <p
                 className={[
-                  "mb-1 flex items-center gap-1 text-[11px] italic",
+                  "mb-1 text-[11px] italic",
                   isMine ? "text-white/70" : "text-(--text-muted)",
                 ].join(" ")}
               >
-                <Forward aria-hidden="true" size={12} /> {t("Forwarded")}
+                ↪ Forwarded
               </p>
             )}
 
@@ -1800,8 +1778,7 @@ useEffect(() => {
       isMine ? "text-white/70" : "text-(--text-muted)",
     ].join(" ")}
   >
-    <Ban aria-hidden="true" size={13} className="mr-1 inline align-[-2px]" />
-    {t("This message was deleted")}
+    🚫 {t("This message was deleted")}
   </p>
 ) : editingMessageId === message.id ? (
   <div className="min-w-[220px] space-y-2">
@@ -1899,15 +1876,6 @@ useEffect(() => {
          >
            {message.storyRef.expired ? (
              <span className="px-0.5 text-center opacity-70">{t("Story expired")}</span>
-           ) : message.storyRef.imageUrl && message.storyRef.kind === "video" ? (
-             <video
-               src={message.storyRef.imageUrl}
-               muted
-               playsInline
-               preload="metadata"
-               aria-label={t("Story")}
-               className="h-full w-full object-cover"
-             />
            ) : message.storyRef.imageUrl ? (
              // Signed storage URL.
              // eslint-disable-next-line @next/next/no-img-element
@@ -1938,7 +1906,7 @@ useEffect(() => {
            ].join(" ")}
            aria-hidden
          >
-           {message.callInfo.video ? <Video aria-hidden="true" size={16} /> : <Phone aria-hidden="true" size={16} />}
+           {message.callInfo.video ? "📹" : "📞"}
          </span>
          <span className="min-w-0 flex-1 text-sm">
            {describeCall(message.callInfo, isMine).replace(/^\S+\s/, "")}
@@ -2088,7 +2056,7 @@ useEffect(() => {
             isMine ? "bg-white/20" : "bg-(--primary)/15",
           ].join(" ")}
         >
-          <FileText aria-hidden="true" size={18} />
+          📄
         </span>
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium">
@@ -2193,7 +2161,7 @@ useEffect(() => {
              * of each sender group.
              * ------------------------------------------------ */}
 
-            {(isLastInGroup || isPendingMessage(message)) && (
+            {isLastInGroup && (
   <div
     className={[
       "mt-1 flex items-center gap-1 text-[10px] leading-4 opacity-80",
@@ -2208,20 +2176,7 @@ useEffect(() => {
         MESSAGE STATUS
         Only show status for messages sent by the current user.
        ======================================================== */}
-    {isMine && message.status === "sending" ? (
-      <span aria-label={t("Sending…")} title={t("Sending…")} className="text-white/60">
-        <Clock aria-hidden="true" size={12} className="inline" />
-      </span>
-    ) : isMine && message.status === "failed" ? (
-      <button
-        type="button"
-        onClick={() => onRetryMessage?.(message.id)}
-        className="inline-flex items-center gap-1 font-semibold text-red-100 underline-offset-2 hover:underline"
-      >
-        <CircleAlert aria-hidden="true" size={12} />
-        {onRetryMessage ? t("Not sent · Tap to retry") : t("Not sent")}
-      </button>
-    ) : isMine && (
+    {isMine && (
   <span
     aria-label={t("Message {status}", { status: t(message.status ?? "sent") })}
     title={
@@ -2239,11 +2194,11 @@ useEffect(() => {
           : "text-white/50 transition-all duration-200"
     }
   >
-    {message.status === "read" || message.status === "delivered" ? (
-      <CheckCheck aria-hidden="true" size={14} className="inline" />
-    ) : (
-      <Check aria-hidden="true" size={14} className="inline" />
-    )}
+    {message.status === "read"
+      ? "✓✓"
+      : message.status === "delivered"
+        ? "✓✓"
+        : "✓"}
   </span>
 )}
   </div>
@@ -2254,7 +2209,7 @@ useEffect(() => {
  * MESSAGE ACTIONS
  * ============================================================ */}
 
-<div data-message-actions className={message.deleted || isPendingMessage(message) ? "hidden" : "relative shrink-0"}>
+<div data-message-actions className={message.deleted ? "hidden" : "relative shrink-0"}>
 
   {/* ==========================================================
    * MOBILE ACTION BUTTON
@@ -2380,7 +2335,7 @@ useEffect(() => {
           hover:translate-x-px
         "
       >
-        <Reply aria-hidden="true" size={15} />
+        <span>↩</span>
 
         <span>
           {t("Reply")}
@@ -2418,7 +2373,7 @@ useEffect(() => {
           hover:translate-x-px
         "
       >
-        <Heart aria-hidden="true" size={15} />
+        <span>❤️</span>
 
         <span>
           {t("React")}
@@ -2450,7 +2405,7 @@ useEffect(() => {
       hover:bg-(--surface-hover)
     "
   >
-    <Pencil aria-hidden="true" size={15} />
+    <span>✏️</span>
 
     <span>
       {t("Edit")}
@@ -2467,7 +2422,7 @@ useEffect(() => {
 }}
     className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-red-500 transition hover:bg-red-500/10"
   >
-    <Trash2 aria-hidden="true" size={15} />
+    <span>🗑️</span>
     <span>{t("Delete")}</span>
   </button>
 )}
@@ -2486,7 +2441,7 @@ useEffect(() => {
           }}
           className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
         >
-          <Pin aria-hidden="true" size={15} />
+          <span>📌</span>
           <span>{message.pinnedAt ? t("Unpin") : t("Pin")}</span>
         </button>
       )}
@@ -2500,7 +2455,7 @@ useEffect(() => {
           }}
           className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
         >
-          <Forward aria-hidden="true" size={15} />
+          <span>↪</span>
           <span>{t("Forward")}</span>
         </button>
       )}
@@ -2514,7 +2469,7 @@ useEffect(() => {
           }}
           className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
         >
-          <Star aria-hidden="true" size={15} fill={starredMessageIds?.has(message.id) ? "currentColor" : "none"} />
+          <span>{starredMessageIds?.has(message.id) ? "★" : "☆"}</span>
           <span>{starredMessageIds?.has(message.id) ? t("Unstar") : t("Star")}</span>
         </button>
       )}
@@ -2528,7 +2483,7 @@ useEffect(() => {
           }}
           className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-red-400 transition-colors hover:bg-red-500/10"
         >
-          <Flag aria-hidden="true" size={15} />
+          <span>🚩</span>
           <span>{t("Report")}</span>
         </button>
       )}
@@ -2707,7 +2662,7 @@ useEffect(() => {
       hover:bg-(--surface-hover)
     "
   >
-    <ArrowDown aria-hidden="true" size={18} />
+    <span>↓</span>
 
     {newMessageCount > 0 && (
       <span>
@@ -2833,7 +2788,7 @@ useEffect(() => {
   active:scale-95
 "
       >
-        <X aria-hidden="true" size={16} />
+        ×
       </button>
     </div>
   </div>
@@ -2945,7 +2900,7 @@ useEffect(() => {
         active:scale-95
       "
     >
-      <X aria-hidden="true" size={22} />
+      ×
     </button>
 
     {/* ========================================================

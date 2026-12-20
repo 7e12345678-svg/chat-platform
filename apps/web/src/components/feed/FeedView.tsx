@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, Camera, Clapperboard, House, ImageIcon, Plus, Search, type LucideIcon } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { usePullToRefresh } from "@/components/ui/usePullToRefresh";
@@ -94,10 +93,10 @@ export function FeedView({
     onReport,
     onToast,
   };
-  const tabs: { route: FeedRoute; label: string; Icon: LucideIcon }[] = [
-    { route: { kind: "home" }, label: t("Home"), Icon: House },
-    { route: { kind: "reels" }, label: t("Reels"), Icon: Clapperboard },
-    { route: { kind: "explore" }, label: t("Search"), Icon: Search },
+  const tabs: { route: FeedRoute; label: string }[] = [
+    { route: { kind: "home" }, label: `🏠 ${t("Home")}` },
+    { route: { kind: "reels" }, label: `🎬 ${t("Reels")}` },
+    { route: { kind: "explore" }, label: `🔍 ${t("Search")}` },
   ];
 
   const title =
@@ -121,12 +120,12 @@ export function FeedView({
               onClick={back}
               aria-label={t("Back")}
               className={[
-                "rounded-md p-1.5 text-(--text-secondary) hover:bg-(--surface-hover)",
+                "rounded-md px-2 py-1 text-lg text-(--text-secondary) hover:bg-(--surface-hover)",
                 // Phones switch pages with the tab bar; back is only for opened pages.
                 stack.length > 1 ? "" : "hidden md:block",
               ].join(" ")}
             >
-              <ArrowLeft aria-hidden="true" size={20} />
+              ←
             </button>
           )}
           <h1 className="truncate text-lg font-semibold text-(--text-primary)">{title}</h1>
@@ -139,13 +138,12 @@ export function FeedView({
                 aria-current={route.kind === tab.route.kind && stack.length === 1 ? "page" : undefined}
                 onClick={() => setStack([tab.route])}
                 className={[
-                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium",
+                  "rounded-lg px-3 py-1.5 text-sm font-medium",
                   route.kind === tab.route.kind
                     ? "bg-(--surface-active) text-(--text-primary)"
                     : "text-(--text-secondary) hover:bg-(--surface-hover)",
                 ].join(" ")}
               >
-                <tab.Icon aria-hidden="true" size={16} />
                 {tab.label}
               </button>
             ))}
@@ -156,9 +154,9 @@ export function FeedView({
               type="button"
               onClick={() => setCompose({ pick: false, reel: route.kind === "reels" })}
               aria-label={t("Create post")}
-              className="flex items-center gap-1 rounded-lg bg-(--primary) px-3 py-1.5 text-sm font-medium text-white hover:brightness-110"
+              className="rounded-lg bg-(--primary) px-3 py-1.5 text-sm font-medium text-white hover:brightness-110"
             >
-              <Plus aria-hidden="true" size={16} /> {t("Post")}
+              ＋ {t("Post")}
             </button>
             {me && (
               <button type="button" onClick={() => openProfile(me.id)} aria-label={t("My profile")} className="rounded-full">
@@ -270,14 +268,14 @@ function HomeFeed({
             onClick={() => onCompose({ pick: true, reel: false })}
             className="flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium text-(--text-secondary) hover:bg-(--surface-hover)"
           >
-            <ImageIcon aria-hidden="true" size={18} className="text-emerald-500" /> {t("Photo/video")}
+            🖼️ {t("Photo/video")}
           </button>
           <button
             type="button"
             onClick={() => onCompose({ pick: true, reel: true })}
             className="flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium text-(--text-secondary) hover:bg-(--surface-hover)"
           >
-            <Clapperboard aria-hidden="true" size={18} className="text-pink-500" /> {t("Reel")}
+            🎬 {t("Reel")}
           </button>
         </div>
       </div>
@@ -302,7 +300,7 @@ function HomeFeed({
         </div>
       ) : pages.posts.length === 0 ? (
         <div className="space-y-2 py-12 text-center">
-          <Camera aria-hidden="true" size={40} className="mx-auto text-(--text-muted)" />
+          <p className="text-4xl">📷</p>
           <p className="text-sm font-medium text-(--text-primary)">{t("No posts yet")}</p>
           <p className="text-sm text-(--text-secondary)">{t("Share a photo or video, or add friends to see theirs.")}</p>
         </div>

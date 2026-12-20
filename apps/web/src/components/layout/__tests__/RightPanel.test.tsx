@@ -250,7 +250,7 @@ describe("RightPanel friend + block actions", () => {
       />,
     );
 
-    expect(screen.getByText("Friends")).toBeTruthy();
+    expect(screen.getByText("✓ Friends")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Block Sopheak" }));
     expect(onFriendAction).not.toHaveBeenCalled();

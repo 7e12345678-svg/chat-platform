@@ -12,10 +12,10 @@ export const STORY_REACTIONS = ["❤️", "😂", "😮", "😢", "👏", "🔥"
 export interface StoryRef {
   storyId: string;
   ownerId: string;
-  kind: "image" | "text" | "video";
+  kind: "image" | "text";
   text: string | null;
   background: string;
-  /** Private storage path (photo / video stories). */
+  /** Private storage path (image stories). */
   imagePath: string | null;
   /** Set when the message is a quick reaction. */
   reaction?: string;
@@ -25,10 +25,10 @@ export interface StoryRef {
 export interface ApiStoryRef {
   storyId: string;
   ownerId: string;
-  kind: "image" | "text" | "video";
+  kind: "image" | "text";
   text: string | null;
   background: string;
-  /** Signed URL (photo or video) while the story is live, else null. */
+  /** Signed URL while the story is live, else null. */
   imageUrl: string | null;
   /** The story is gone (expired or deleted). */
   expired: boolean;
@@ -49,7 +49,7 @@ export function readStoryRef(value: unknown): StoryRef | null {
   return {
     storyId: raw.storyId,
     ownerId: raw.ownerId,
-    kind: raw.kind === "image" || raw.kind === "video" ? raw.kind : "text",
+    kind: raw.kind === "image" ? "image" : "text",
     text: typeof raw.text === "string" ? raw.text : null,
     background: typeof raw.background === "string" ? raw.background : "indigo",
     imagePath: typeof raw.imagePath === "string" ? raw.imagePath : null,

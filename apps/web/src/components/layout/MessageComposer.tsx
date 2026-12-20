@@ -1,7 +1,6 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowUp, ChartBar, FileText, Mic, Paperclip, SendHorizontal, Smile, Sticker, Trash2, X } from "lucide-react";
 
 import {
   ATTACHMENT_ACCEPT,
@@ -11,7 +10,6 @@ import {
 } from "@/lib/chat/attachments";
 import {
   useEffect,
-  useEffectEvent,
   useRef,
   useState,
   type ChangeEvent,
@@ -486,15 +484,12 @@ export function MessageComposer({
   const reachedVoiceLimit =
     recorder.isRecording && recorder.elapsedMs >= MAX_VOICE_DURATION_MS;
 
-  // Runs once per limit hit, with the latest recording.
-  const sendVoiceAtLimit = useEffectEvent(() => {
-    void handleSendVoice();
-  });
-
   useEffect(() => {
     if (reachedVoiceLimit) {
-      sendVoiceAtLimit();
+      void handleSendVoice();
     }
+    // handleSendVoice is recreated each render; run once per limit hit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reachedVoiceLimit]);
 
   /* ----------------------------------------------------------
@@ -665,7 +660,7 @@ export function MessageComposer({
           hover:bg-black/90
         "
       >
-        <X aria-hidden="true" size={14} />
+        ×
       </button>
     </div>
 
@@ -681,7 +676,7 @@ export function MessageComposer({
 
         {selectedFile && !previewUrl && (
           <div className="flex w-fit max-w-full items-center gap-3 rounded-xl border border-(--border) bg-(--background) py-2 pr-2 pl-3">
-            <FileText aria-hidden="true" size={20} className="shrink-0 text-(--primary)" />
+            <span aria-hidden="true" className="text-lg">📄</span>
             <span className="min-w-0">
               <span className="block max-w-56 truncate text-sm text-(--text-primary)">
                 {selectedFile.name}
@@ -696,7 +691,7 @@ export function MessageComposer({
               aria-label={t("Remove file")}
               className="flex h-7 w-7 items-center justify-center rounded-full text-(--text-muted) hover:bg-(--surface-hover)"
             >
-              <X aria-hidden="true" size={16} />
+              ×
             </button>
           </div>
         )}
@@ -714,7 +709,7 @@ export function MessageComposer({
               title={t("Cancel")}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg text-red-400 transition hover:bg-red-500/10"
             >
-              <Trash2 aria-hidden="true" size={20} />
+              🗑
             </button>
 
             <div className="flex h-11 min-w-0 flex-1 items-center gap-3 rounded-2xl border border-(--border) bg-(--background) px-4">
@@ -734,7 +729,7 @@ export function MessageComposer({
               title={t("Send voice message")}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-(--primary) text-lg text-white transition hover:brightness-110 active:scale-95"
             >
-              <ArrowUp aria-hidden="true" size={20} />
+              ↑
             </button>
           </div>
         ) : (
@@ -810,7 +805,7 @@ export function MessageComposer({
             active:scale-95
           "
         >
-          <Paperclip aria-hidden="true" size={22} />
+          +
         </button>
         <input
           ref={fileInputRef}
@@ -829,7 +824,7 @@ export function MessageComposer({
             onClick={() => setShowPollDialog(true)}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg text-(--text-secondary) transition-all duration-150 hover:scale-105 hover:bg-(--surface-hover) active:scale-95"
           >
-            <ChartBar aria-hidden="true" size={22} />
+            📊
           </button>
         )}
 
@@ -909,7 +904,7 @@ export function MessageComposer({
                 active:scale-95
               "
             >
-              <Smile aria-hidden="true" size={22} />
+              ☺
             </button>
 
             {/* ------------------------------------------------
@@ -979,7 +974,7 @@ export function MessageComposer({
                 aria-expanded={showStickers}
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-105 hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
               >
-                <Sticker aria-hidden="true" size={20} />
+                🏷️
               </button>
               {showStickers && (
                 <StickerPicker
@@ -1004,7 +999,7 @@ export function MessageComposer({
             title={t("Record voice message")}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-(--primary) text-lg text-white transition-all duration-200 hover:-translate-y-px hover:brightness-110 hover:shadow-md active:scale-95"
           >
-            <Mic aria-hidden="true" size={20} />
+            🎤
           </button>
         ) : (
         <button
@@ -1035,7 +1030,7 @@ export function MessageComposer({
             disabled:opacity-40
           "
         >
-          <SendHorizontal aria-hidden="true" size={20} />
+          ↑
         </button>
         )}
         </div>

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Pause, Play } from "lucide-react";
 import { t } from "@/lib/i18n";
 
 /** "0:07", "2:15" */
@@ -132,7 +131,7 @@ export function AudioPlayer({
             : "bg-(--primary) text-white hover:brightness-110",
         ].join(" ")}
       >
-        {isPlaying ? <Pause aria-hidden="true" size={16} fill="currentColor" /> : <Play aria-hidden="true" size={16} className="ml-0.5" fill="currentColor" />}
+        {isPlaying ? "❚❚" : "▶"}
       </button>
 
       <div className="min-w-0 flex-1">
