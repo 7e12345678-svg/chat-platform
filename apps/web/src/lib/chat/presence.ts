@@ -3,19 +3,16 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 
 import { getOnlineUserIds } from "@/lib/chat/presence-state";
 
-export async function getCurrentUserId() {
-  const supabase = createSupabaseBrowserClient();
-
+/**
+ * Who is signed in on this browser, from its own session: no
+ * request. Only for the screen; the API checks every call itself.
+ */
+export async function getCurrentUserId(): Promise<string | null> {
   const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await createSupabaseBrowserClient().auth.getSession();
 
-  if (error || !user) {
-    return null;
-  }
-
-  return user.id;
+  return session?.user.id ?? null;
 }
 
 export const ONLINE_USERS_CHANNEL = "presence:online-users";

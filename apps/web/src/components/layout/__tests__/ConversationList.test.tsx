@@ -78,3 +78,24 @@ describe("ConversationList organization", () => {
     expect(onUpdate).toHaveBeenLastCalledWith("a", { muteMinutes: 480 });
   });
 });
+
+describe("ConversationList while the chats load", () => {
+  it("shows where they will be, and says so to screen readers", () => {
+    render(
+      <ConversationList
+        conversations={[]}
+        isLoading
+        selectedConversationId=""
+        onSelectConversation={() => undefined}
+        unreadCounts={{}}
+        lastMessagePreviewByConversation={{}}
+        lastMessageTimeByConversation={{}}
+      />,
+    );
+
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("Loading conversations...");
+    expect(status.querySelectorAll("li").length).toBeGreaterThan(5);
+    expect(screen.queryByText("No conversations yet")).toBeNull();
+  });
+});

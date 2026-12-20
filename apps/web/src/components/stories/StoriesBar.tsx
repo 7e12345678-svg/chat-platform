@@ -95,7 +95,7 @@ export function StoriesBar({ feed, me, onCreate, onOpen }: StoriesBarProps) {
       ))}
 
       {feed.friends.length === 0 && (
-        <p className="self-center px-2 text-xs text-(--text-muted)">Friends&apos; stories show up here</p>
+        <p className="self-center px-2 text-xs text-(--text-muted)">{t("Friends' stories show up here")}</p>
       )}
     </div>
   );

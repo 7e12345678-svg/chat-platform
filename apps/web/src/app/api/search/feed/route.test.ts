@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetCache } from "@/lib/cache";
 import { resetRateLimits } from "@/lib/rate-limit";
 import { createFakeSupabase, filterValue, type FakeQuery } from "@/test/fakeSupabase";
 
@@ -46,17 +47,20 @@ const FRIENDSHIPS: [string, string][] = [
   [FOLLOWED, FRIEND_B],
 ];
 
-function useDatabase() {
+function useDatabase({ friendships = FRIENDSHIPS, pending = [] as [string, string][], active = [] as string[], fans = [FAN, FRIEND_A] } = {}) {
   const fake = createFakeSupabase((query: FakeQuery) => {
     switch (query.table) {
       case "blocks":
         return { data: query.columns === "blocked_id" ? [{ blocked_id: BLOCKED }] : [], error: null };
       case "friend_requests": {
         const or = String(filterValue(query, "or", "") ?? "");
+        if (filterValue(query, "eq", "status") === "pending") {
+          return { data: pending.map(([requester_id, addressee_id]) => ({ requester_id, addressee_id })), error: null };
+        }
         // getFriendIds(me): my own friendships only.
         const rows = or.includes(`requester_id.eq.${ME}`)
-          ? FRIENDSHIPS.filter((pair) => pair.includes(ME))
-          : FRIENDSHIPS;
+          ? friendships.filter((pair) => pair.includes(ME))
+          : friendships;
         return { data: rows.map(([requester_id, addressee_id]) => ({ requester_id, addressee_id })), error: null };
       }
       case "follows":
@@ -64,10 +68,14 @@ function useDatabase() {
           return { data: [{ followee_id: FOLLOWED }], error: null };
         }
         if (filterValue(query, "eq", "followee_id") === ME) {
-          return { data: [{ follower_id: FAN }, { follower_id: FRIEND_A }], error: null };
+          return { data: fans.map((follower_id) => ({ follower_id })), error: null };
         }
         return { data: [], error: null };
       case "profiles": {
+        // The "recently active" fallback.
+        if (query.filters.some(([method, column]) => method === "not:is" && column === "last_seen_at")) {
+          return { data: active.map((id) => ({ id })), error: null };
+        }
         const ids = filterValue(query, "in", "id") as string[] | undefined;
         const pattern = String(filterValue(query, "ilike", "username") ?? filterValue(query, "ilike", "display_name") ?? "");
         const all = Object.keys(names).filter((id) => id !== ME);
@@ -88,6 +96,7 @@ function useDatabase() {
 const search = (q: string) => SEARCH(new Request(`http://localhost/api/search/feed?q=${encodeURIComponent(q)}`));
 
 beforeEach(() => {
+  resetCache();
   resetRateLimits();
   mockRequireUser.mockResolvedValue({ id: ME });
 });
@@ -138,6 +147,31 @@ describe("GET /api/search/feed", () => {
     expect(fake.calls.find((call) => call.table === "rpc:search_hashtags")?.payload).toMatchObject({ p_prefix: "" });
   });
 
+  it("popular hashtags are counted once, not on every visit", async () => {
+    const fake = useDatabase();
+    const counted = () => fake.calls.filter((call) => call.table === "rpc:search_hashtags").length;
+
+    const first = await (await search("")).json();
+    const second = await (await search("")).json();
+    expect(second).toEqual(first);
+    expect(counted()).toBe(1);
+
+    // What someone types is always looked up.
+    await search("#ang");
+    await search("#ang");
+    expect(counted()).toBe(3);
+  });
+
+  it("popular hashtags come back as soon as the database does", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockAdminClient.mockReturnValue(createFakeSupabase(() => ({ data: null, error: { message: "away" } })).client);
+    expect((await (await search("")).json()).data.tags).toEqual([]);
+
+    useDatabase();
+    expect((await (await search("")).json()).data.tags).toHaveLength(2);
+    error.mockRestore();
+  });
+
   it("needs a signed-in user", async () => {
     mockRequireUser.mockResolvedValue(null);
     expect((await search("x")).status).toBe(401);
@@ -155,6 +189,29 @@ describe("GET /api/users/suggestions", () => {
     expect(body.data[0]).toMatchObject({ username: "sok", mutualCount: 2, isFollowing: false });
     expect(body.data[1]).toMatchObject({ mutualCount: 1 });
     expect(body.data[2]).toMatchObject({ mutualCount: 0, followsMe: true });
+  });
+
+  it("a new user with no friends sees recently active people", async () => {
+    const fake = useDatabase({
+      friendships: [],
+      fans: [],
+      pending: [[ME, VANNA], [FAN, ME]],
+      active: [ME, SOK, BLOCKED, VANNA, FAN, FOLLOWED, FRIEND_A],
+    });
+    const body = await (await SUGGESTIONS()).json();
+
+    // Not me, blocked, followed, or with a request already waiting.
+    expect(body.data.map((person: { id: string }) => person.id)).toEqual([SOK, FRIEND_A]);
+
+    const active = fake.calls.find((call) => call.filters.some(([method]) => method === "not:is"))!;
+    expect(active.filters).toContainEqual(["not:is", "last_seen_at", null]);
+    expect(active.filters).toContainEqual(["is", "banned_at", null]);
+  });
+
+  it("people I have in common come before active people", async () => {
+    useDatabase({ active: [FRIEND_A, FAN, SOK] });
+    const body = await (await SUGGESTIONS()).json();
+    expect(body.data.map((person: { id: string }) => person.id)).toEqual([SOK, VANNA, FAN]);
   });
 
   it("needs a signed-in user", async () => {

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 
+import { SuggestionList } from "@/components/friends/FriendSuggestions";
 import { Avatar } from "@/components/ui/Avatar";
 import {
   friendActions,
@@ -255,6 +256,16 @@ function FriendsDialogContent({
     }
   };
 
+  const suggestions = (
+    <SuggestionList
+      renderPerson={(user, detail) => (
+        <PersonRow key={user.id} user={user} online={isOnline?.(user.id)} detail={detail}>
+          {renderRelationshipAction(user, getRelationship(overview, user.id))}
+        </PersonRow>
+      )}
+    />
+  );
+
   /* ----------------------------------------------------------
    * RENDER
    * ---------------------------------------------------------- */
@@ -340,9 +351,12 @@ function FriendsDialogContent({
           {overview && tab === "friends" && (
             <>
               {friends.length === 0 && (
-                <EmptyText>
-                  {t("No friends yet. Use “Add friend” to find people.")}
-                </EmptyText>
+                <>
+                  <EmptyText>
+                    {t("No friends yet. Use “Add friend” to find people.")}
+                  </EmptyText>
+                  {suggestions}
+                </>
               )}
 
               {friends.map((friend) => (
@@ -481,6 +495,8 @@ function FriendsDialogContent({
                 className="h-10 w-full rounded-lg border border-(--border) bg-(--background) px-3 text-sm text-(--text-primary) outline-none focus:border-(--primary) focus:ring-2 focus:ring-(--primary)/20"
               />
 
+              {!query.trim() && suggestions}
+
               {search.status === "loading" && <EmptyText>{t("Searching…")}</EmptyText>}
 
               {search.status === "error" && (
@@ -512,10 +528,13 @@ function FriendsDialogContent({
 function PersonRow({
   user,
   online,
+  detail,
   children,
 }: {
   user: Profile;
   online?: boolean;
+  /** Second line; default: their status or @username. */
+  detail?: string;
   children?: React.ReactNode;
 }) {
   return (
@@ -533,7 +552,7 @@ function PersonRow({
           {user.displayName}
         </p>
         <p className="truncate text-xs text-(--text-muted)">
-          {user.status ? formatStatus(user.status) : `@${user.username}`}
+          {detail ?? (user.status ? formatStatus(user.status) : `@${user.username}`)}
         </p>
       </div>
 

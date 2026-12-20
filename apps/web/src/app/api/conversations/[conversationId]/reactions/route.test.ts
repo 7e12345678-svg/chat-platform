@@ -1,294 +1,98 @@
-import {
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createFakeSupabase, filterValue, type FakeResult } from "@/test/fakeSupabase";
 
 const mockRequireUser = vi.hoisted(() => vi.fn());
-const mockCreateSupabaseAdminClient = vi.hoisted(() =>
-  vi.fn(),
-);
+const mockCreateSupabaseAdminClient = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/auth/requireUser", () => ({
-  requireUser: mockRequireUser,
-}));
-
-vi.mock("@/lib/supabase/server", () => ({
-  createSupabaseAdminClient:
-    mockCreateSupabaseAdminClient,
-}));
+vi.mock("@/lib/auth/requireUser", () => ({ requireUser: mockRequireUser }));
+vi.mock("@/lib/supabase/server", () => ({ createSupabaseAdminClient: mockCreateSupabaseAdminClient }));
 
 import { GET } from "./route";
 
-interface QueryResult {
-  data: unknown;
-  error: unknown;
-}
-
-function createQueryMock(result: QueryResult) {
-  const query: Record<string, unknown> = {};
-
-  query.select = vi.fn(() => query);
-  query.eq = vi.fn(() => query);
-  query.in = vi.fn(() => query);
-
-  query.maybeSingle = vi.fn(async () => result);
-
-  query.order = vi.fn(async () => result);
-
-  query.then = (
-    resolve: (value: QueryResult) => unknown,
-    reject?: (reason: unknown) => unknown,
-  ) => Promise.resolve(result).then(resolve, reject);
-
-  return query;
-}
-
-function setupSupabaseMock({
-  membership = {
-    data: { user_id: "test-user-id" },
-    error: null,
-  },
-  messages = {
-    data: [{ id: "message-1" }],
-    error: null,
-  },
-  reactions = {
-    data: [],
-    error: null,
-  },
-}: {
-  membership?: QueryResult;
-  messages?: QueryResult;
-  reactions?: QueryResult;
-} = {}) {
-  const membershipQuery = createQueryMock(
-    membership,
-  );
-
-  const messagesQuery = createQueryMock(
-    messages,
-  );
-
-  const reactionsQuery = createQueryMock(
-    reactions,
-  );
-
-  const fromMock = vi.fn((table: string) => {
-    switch (table) {
-      case "conversation_members":
-        return membershipQuery;
-
-      case "messages":
-        return messagesQuery;
-
-      case "message_reactions":
-        return reactionsQuery;
-
-      default:
-        throw new Error(
-          `Unexpected table: ${table}`,
-        );
-    }
+function setUp({
+  membership = { data: { conversation_id: "team", role: "member" }, error: null },
+  reactions = { data: [], error: null },
+}: { membership?: FakeResult; reactions?: FakeResult } = {}) {
+  const fake = createFakeSupabase((query) => {
+    if (query.table === "conversation_members") return membership;
+    if (query.table === "message_reactions") return reactions;
+    throw new Error(`Unexpected table: ${query.table}`);
   });
 
-  mockCreateSupabaseAdminClient.mockReturnValue({
-    from: fromMock,
+  mockCreateSupabaseAdminClient.mockReturnValue(fake.client);
+  return fake;
+}
+
+const get = () =>
+  GET(new Request("http://localhost:3000/api/conversations/team/reactions"), {
+    params: Promise.resolve({ conversationId: "team" }),
   });
 
-  return {
-    fromMock,
-    membershipQuery,
-    messagesQuery,
-    reactionsQuery,
-  };
-}
-
-function createRequest() {
-  return new Request(
-    "http://localhost:3000/api/conversations/sopheak/reactions",
-    {
-      method: "GET",
-    },
-  );
-}
-
-function createContext(
-  conversationId = "sopheak",
-) {
-  return {
-    params: Promise.resolve({
-      conversationId,
-    }),
-  };
-}
+const row = (message_id: string, emoji: string, user_id: string) => ({ message_id, emoji, user_id });
 
 beforeEach(() => {
   vi.clearAllMocks();
-
-  mockRequireUser.mockResolvedValue({
-    id: "test-user-id",
-    email: "test@example.com",
-  });
+  mockRequireUser.mockResolvedValue({ id: "me", email: "test@example.com" });
 });
 
-describe(
-  "GET /api/conversations/[conversationId]/reactions",
-  () => {
-    it(
-      "returns 401 when user is not authenticated",
-      async () => {
-        mockRequireUser.mockResolvedValueOnce(
-          null,
-        );
+describe("GET /api/conversations/[conversationId]/reactions", () => {
+  it("returns 401 when signed out", async () => {
+    mockRequireUser.mockResolvedValueOnce(null);
+    expect((await get()).status).toBe(401);
+  });
 
-        const response = await GET(
-          createRequest(),
-          createContext(),
-        );
+  it("gives nothing to someone who isn't a member", async () => {
+    setUp({ membership: { data: null, error: null }, reactions: { data: [row("m1", "❤️", "dara")], error: null } });
 
-        expect(response.status).toBe(401);
+    const response = await get();
+    expect(response.status).toBe(403);
+    expect(JSON.stringify(await response.json())).not.toContain("m1");
+  });
 
-        const result = await response.json();
+  it("returns an empty object when nobody reacted", async () => {
+    setUp();
 
-        expect(result.success).toBe(false);
-        expect(result.message).toBe(
-          "Authentication required",
-        );
+    const response = await get();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, data: {} });
+  });
+
+  it("groups reactions by message and emoji, the emoji used first in front", async () => {
+    // The newest come first from the database.
+    setUp({
+      reactions: {
+        data: [row("m2", "🔥", "dara"), row("m1", "😂", "dara"), row("m1", "❤️", "dara"), row("m1", "❤️", "me")],
+        error: null,
       },
-    );
+    });
 
-    it(
-      "returns 403 when user is not a conversation member",
-      async () => {
-        setupSupabaseMock({
-          membership: {
-            data: null,
-            error: null,
-          },
-        });
+    expect((await (await get()).json()).data).toEqual({
+      m1: [
+        { emoji: "❤️", count: 2, reacted: true },
+        { emoji: "😂", count: 1, reacted: false },
+      ],
+      m2: [{ emoji: "🔥", count: 1, reacted: false }],
+    });
+  });
 
-        const response = await GET(
-          createRequest(),
-          createContext(),
-        );
+  it("asks the database by conversation: a list of all message ids gets too long", async () => {
+    const fake = setUp();
+    await get();
 
-        expect(response.status).toBe(403);
+    const queries = fake.calls.filter((query) => query.table !== "conversation_members");
+    expect(queries).toHaveLength(1);
+    expect(queries[0].columns).toContain("messages!inner(conversation_id)");
+    expect(filterValue(queries[0], "eq", "messages.conversation_id")).toBe("team");
+    expect(filterValue(queries[0], "order", "created_at")).toEqual({ ascending: false });
+    expect(filterValue(queries[0], "limit", "")).toBe(1000);
+  });
 
-        const result = await response.json();
+  it("returns 500 when the database fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    setUp({ reactions: { data: null, error: { message: "down" } } });
 
-        expect(result.success).toBe(false);
-        expect(result.message).toBe(
-          "Conversation access denied",
-        );
-      },
-    );
-
-    it(
-      "returns an empty object when conversation has no messages",
-      async () => {
-        setupSupabaseMock({
-          messages: {
-            data: [],
-            error: null,
-          },
-        });
-
-        const response = await GET(
-          createRequest(),
-          createContext(),
-        );
-
-        expect(response.status).toBe(200);
-
-        const result = await response.json();
-
-        expect(result.success).toBe(true);
-        expect(result.data).toEqual({});
-      },
-    );
-
-    it(
-      "groups reactions by message and emoji",
-      async () => {
-        setupSupabaseMock({
-          messages: {
-            data: [
-              { id: "message-1" },
-              { id: "message-2" },
-            ],
-            error: null,
-          },
-          reactions: {
-            data: [
-              {
-                message_id: "message-1",
-                emoji: "❤️",
-                user_id: "test-user-id",
-                created_at:
-                  "2026-10-04T06:00:00.000Z",
-              },
-              {
-                message_id: "message-1",
-                emoji: "❤️",
-                user_id: "other-user-id",
-                created_at:
-                  "2026-10-04T06:01:00.000Z",
-              },
-              {
-                message_id: "message-1",
-                emoji: "😂",
-                user_id: "other-user-id",
-                created_at:
-                  "2026-10-04T06:02:00.000Z",
-              },
-              {
-                message_id: "message-2",
-                emoji: "🔥",
-                user_id: "other-user-id",
-                created_at:
-                  "2026-10-04T06:03:00.000Z",
-              },
-            ],
-            error: null,
-          },
-        });
-
-        const response = await GET(
-          createRequest(),
-          createContext(),
-        );
-
-        expect(response.status).toBe(200);
-
-        const result = await response.json();
-
-        expect(result.success).toBe(true);
-
-        expect(result.data).toEqual({
-          "message-1": [
-            {
-              emoji: "❤️",
-              count: 2,
-              reacted: true,
-            },
-            {
-              emoji: "😂",
-              count: 1,
-              reacted: false,
-            },
-          ],
-          "message-2": [
-            {
-              emoji: "🔥",
-              count: 1,
-              reacted: false,
-            },
-          ],
-        });
-      },
-    );
-  },
-);
+    expect((await get()).status).toBe(500);
+    error.mockRestore();
+  });
+});

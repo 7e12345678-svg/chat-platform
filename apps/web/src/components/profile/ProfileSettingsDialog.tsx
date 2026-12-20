@@ -13,6 +13,7 @@ import {
   type Profile,
 } from "@/lib/profiles/profile";
 import { t } from "@/lib/i18n";
+import { shrinkPhoto } from "@/lib/shrink-photo";
 
 /** The own profile may also carry the message privacy setting. */
 type SettingsProfile = Profile & { messagePrivacy?: MessagePrivacy };
@@ -33,6 +34,8 @@ export interface ProfileSettingsDialogProps {
 
 const ACCEPTED_IMAGE_TYPES = "image/png,image/jpeg,image/webp,image/gif";
 const MAX_AVATAR_SIZE_BYTES = 2 * 1024 * 1024;
+/** Sharp enough for the largest place it's shown. */
+const AVATAR_SIDE = 512;
 const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
 
 /** Send a request and return the saved profile, or throw. */
@@ -112,17 +115,20 @@ function ProfileSettingsContent({
       return;
     }
 
-    if (file.size > MAX_AVATAR_SIZE_BYTES) {
+    setBusy("avatar");
+    setError(null);
+    setSaved(false);
+
+    const photo = await shrinkPhoto(file, AVATAR_SIDE);
+
+    if (photo.size > MAX_AVATAR_SIZE_BYTES) {
       setError(t("Image must be 2 MB or smaller"));
+      setBusy(null);
       return;
     }
 
     const formData = new FormData();
-    formData.append("file", file);
-
-    setBusy("avatar");
-    setError(null);
-    setSaved(false);
+    formData.append("file", photo);
 
     try {
       const updated = await requestProfile("/api/profile/avatar", {

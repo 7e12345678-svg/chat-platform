@@ -21,6 +21,7 @@ import {
 } from "@/lib/posts-shared";
 import { isUuid, mapProfileRow, PROFILE_SELECT, type Profile, type ProfileRow } from "@/lib/profiles/profile";
 import { escapeLikePattern } from "@/lib/profiles/search";
+import { signUrls } from "@/lib/signed-urls";
 import { getFriendIds } from "@/lib/stories";
 
 /* ============================================================
@@ -40,8 +41,6 @@ import { getFriendIds } from "@/lib/stories";
  * ============================================================ */
 
 export * from "@/lib/posts-shared";
-
-const SIGNED_URL_SECONDS = 60 * 60;
 
 /* ---------------- input ---------------- */
 
@@ -326,29 +325,6 @@ export async function loadVisiblePost(
 
 /* ---------------- storage ---------------- */
 
-async function signPaths(supabase: SupabaseClient, paths: string[]): Promise<Map<string, string>> {
-  const urls = new Map<string, string>();
-
-  if (paths.length === 0) {
-    return urls;
-  }
-
-  const { data, error } = await supabase.storage.from(POST_BUCKET).createSignedUrls(paths, SIGNED_URL_SECONDS);
-
-  if (error) {
-    console.error("Failed to sign post media:", error);
-    return urls;
-  }
-
-  for (const item of data ?? []) {
-    if (item.path && item.signedUrl) {
-      urls.set(item.path, item.signedUrl);
-    }
-  }
-
-  return urls;
-}
-
 /** First bytes of an uploaded file, or null if it isn't there. */
 export async function readFileStart(
   supabase: SupabaseClient,
@@ -427,7 +403,7 @@ export async function toApiPosts(supabase: SupabaseClient, viewerId: string, row
     loadProfiles(supabase, [...new Set(rows.map((row) => row.user_id))]),
     supabase.from("post_likes").select("post_id, reaction").eq("user_id", viewerId).in("post_id", ids),
     supabase.from("saved_posts").select("post_id").eq("user_id", viewerId).in("post_id", ids),
-    signPaths(supabase, rows.flatMap(mediaPaths)),
+    signUrls(supabase, POST_BUCKET, rows.flatMap(mediaPaths)),
   ]);
 
   const myReactions = new Map(
@@ -547,7 +523,8 @@ const idList = (ids: string[]) => `(${ids.join(",")})`;
 /**
  * Newest first, 10 per page. `before` is the createdAt (saved:
  * savedAt) of the last post already shown.
- *   home     me, my friends, and public posts of people I follow
+ *   home     every post I may see: public posts from anyone,
+ *            plus my own and my friends'
  *   reels    reels I may see
  *   explore  posts I may see from anyone (public + friends), or
  *            only those with #tag
@@ -590,15 +567,8 @@ export async function loadPosts(
     if (options.reelsOnly) {
       query = query.eq("is_reel", true);
     }
-  } else if (feed === "home") {
-    query =
-      audience.followingIds.length > 0
-        ? query.or(
-            `user_id.in.${idList(mine)},and(user_id.in.${idList(audience.followingIds)},visibility.eq.public)`,
-          )
-        : query.in("user_id", mine);
   } else {
-    // Reels and explore: anything I may see.
+    // Home, reels and explore: anything I may see, friends or not.
     query = query.or(`visibility.eq.public,user_id.in.${idList(mine)}`);
 
     if (audience.blocked.size > 0) {

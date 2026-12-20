@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Camera, Clapperboard, House, ImageIcon, Plus, Search, type LucideIcon } from "lucide-react";
 
+import { SuggestionCard } from "@/components/friends/FriendSuggestions";
 import { Avatar } from "@/components/ui/Avatar";
 import { usePullToRefresh } from "@/components/ui/usePullToRefresh";
 import { t } from "@/lib/i18n";
@@ -21,7 +22,7 @@ import { useInView, usePostPages } from "./usePostPages";
 /* ============================================================
  * FEED
  *
- * Home (me, friends, people I follow), Reels, Search/Explore,
+ * Home (public posts, me, friends), Reels, Search/Explore,
  * profile pages and single posts (from notifications). The back
  * button walks back through what was opened.
  * ============================================================ */
@@ -47,6 +48,10 @@ export interface FeedViewProps {
   onShare?: (post: ApiPost) => void;
   /** The page shown changed (for the mobile tab bar). */
   onRouteChange?: (route: FeedRoute) => void;
+  /** Few friends yet: suggest people at the top of the home feed. */
+  suggestFriends?: boolean;
+  /** A friend request was sent from the feed. */
+  onFriendsChanged?: () => void;
 }
 
 const routeKey = (route: FeedRoute) =>
@@ -61,6 +66,8 @@ export function FeedView({
   onMessage,
   onShare,
   onRouteChange,
+  suggestFriends = false,
+  onFriendsChanged,
 }: FeedViewProps) {
   const [stack, setStack] = useState<FeedRoute[]>([initialRoute]);
   const [compose, setCompose] = useState<null | {
@@ -177,7 +184,14 @@ export function FeedView({
             {pullIndicator}
             <div key={refreshKey} className="mx-auto w-full max-w-xl space-y-4 px-3 py-4 sm:px-4">
               {route.kind === "home" && (
-                <HomeFeed key="home" {...shared} created={created} onCompose={(options) => setCompose(options)} />
+                <HomeFeed
+                  key="home"
+                  {...shared}
+                  created={created}
+                  onCompose={(options) => setCompose(options)}
+                  suggestFriends={suggestFriends}
+                  onFriendsChanged={onFriendsChanged}
+                />
               )}
               {route.kind === "explore" && <FeedSearch key={routeKey(route)} tag={route.tag ?? null} {...shared} />}
               {route.kind === "profile" && (
@@ -237,9 +251,13 @@ function HomeFeed({
   onOpenTag,
   onReport,
   onToast,
+  suggestFriends,
+  onFriendsChanged,
 }: SharedProps & {
   created: ApiPost | null;
   onCompose: (options: { pick: boolean; reel: boolean }) => void;
+  suggestFriends: boolean;
+  onFriendsChanged?: () => void;
 }) {
   const pages = usePostPages("feed=home");
   const [seenCreated, setSeenCreated] = useState(created);
@@ -282,6 +300,10 @@ function HomeFeed({
         </div>
       </div>
 
+      {suggestFriends && (
+        <SuggestionCard onOpenProfile={onOpenProfile} onError={onToast} onFriendsChanged={onFriendsChanged} />
+      )}
+
       {pages.loading ? (
         <div className="flex justify-center py-10">
           <div
@@ -304,7 +326,7 @@ function HomeFeed({
         <div className="space-y-2 py-12 text-center">
           <Camera aria-hidden="true" size={40} className="mx-auto text-(--text-muted)" />
           <p className="text-sm font-medium text-(--text-primary)">{t("No posts yet")}</p>
-          <p className="text-sm text-(--text-secondary)">{t("Share a photo or video, or add friends to see theirs.")}</p>
+          <p className="text-sm text-(--text-secondary)">{t("Be the first to share a photo or video.")}</p>
         </div>
       ) : (
         pages.posts.map((post) => (

@@ -237,6 +237,21 @@ describe("subscribeToInbox", () => {
       expect(subscribeMock).toHaveBeenCalled();
     });
   });
+
+  it("tells when the connection is back after it was lost, not the first time", async () => {
+    const onReconnect = vi.fn();
+    subscribeToInbox(vi.fn(), onReconnect);
+
+    await vi.waitFor(() => expect(subscribeMock).toHaveBeenCalled());
+    const tell = subscribeMock.mock.calls[0][0] as (status: string) => void;
+
+    tell("SUBSCRIBED");
+    tell("CHANNEL_ERROR");
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    tell("SUBSCRIBED");
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("subscribeToMembershipChanges", () => {

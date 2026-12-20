@@ -11,8 +11,9 @@ import {
   STORY_BACKGROUNDS,
   STORY_VIDEO_TYPES,
   type StoryBackground,
-} from "@/lib/stories";
+} from "@/lib/stories-shared";
 import { readMediaSize } from "@/lib/posts-client";
+import { canShrink, shrinkPhoto } from "@/lib/shrink-photo";
 import { t } from "@/lib/i18n";
 
 import { STORY_BACKGROUND_CLASSES } from "./storyStyles";
@@ -105,7 +106,8 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
       return;
     }
 
-    if (selected.size > MAX_BYTES) {
+    // Big camera photos get smaller before the upload.
+    if (selected.size > MAX_BYTES && !canShrink(selected)) {
       setError(t("Photos can be at most 10 MB"));
       return;
     }
@@ -127,7 +129,7 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
         ? { kind: "text", text: text.trim(), background }
         : isVideo && durationMs
           ? { kind: "video", file: file!, caption: caption.trim(), durationMs }
-          : { kind: "image", file: file!, caption: caption.trim() },
+          : { kind: "image", file: await shrinkPhoto(file!), caption: caption.trim() },
       (fraction) => setProgress(fraction),
     );
 

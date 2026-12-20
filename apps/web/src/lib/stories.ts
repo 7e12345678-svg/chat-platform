@@ -2,7 +2,19 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { getBlockedUserIds } from "@/lib/chat/blocks";
-import { isUuid, mapProfileRow, PROFILE_SELECT, type Profile, type ProfileRow } from "@/lib/profiles/profile";
+import { isUuid, mapProfileRow, PROFILE_SELECT, type ProfileRow } from "@/lib/profiles/profile";
+import { signUrls } from "@/lib/signed-urls";
+import {
+  MAX_STORY_VIDEO_BYTES,
+  MAX_STORY_VIDEO_SECONDS,
+  STORY_BACKGROUNDS,
+  STORY_VIDEO_TYPES,
+  type ApiStory,
+  type StoryBackground,
+  type StoryFeed,
+  type StoryGroup,
+  type StoryKind,
+} from "@/lib/stories-shared";
 
 /* ============================================================
  * STORIES
@@ -13,25 +25,11 @@ import { isUuid, mapProfileRow, PROFILE_SELECT, type Profile, type ProfileRow } 
  * with short-lived signed URLs.
  * ============================================================ */
 
+export * from "@/lib/stories-shared";
+
 export const STORY_BUCKET = "stories";
 export const MAX_STORY_IMAGE_BYTES = 10 * 1024 * 1024;
-export const MAX_STORY_VIDEO_BYTES = 50 * 1024 * 1024;
-export const MAX_STORY_VIDEO_SECONDS = 60;
-
-/** Video upload types → file extension. */
-export const STORY_VIDEO_TYPES: Record<string, string> = {
-  "video/mp4": "mp4",
-  "video/webm": "webm",
-  "video/quicktime": "mov",
-};
-
-export type StoryKind = "image" | "text" | "video";
 export const STORY_LIFETIME_MS = 24 * 60 * 60 * 1000;
-const SIGNED_URL_SECONDS = 60 * 60;
-
-/** Text story backgrounds (keys; the client maps them to colors). */
-export const STORY_BACKGROUNDS = ["indigo", "sunset", "ocean", "forest", "berry", "night"] as const;
-export type StoryBackground = (typeof STORY_BACKGROUNDS)[number];
 
 export const TextStorySchema = z.object({
   text: z.string().trim().min(1, "Write something").max(500, "At most 500 characters"),
@@ -86,35 +84,6 @@ export interface StoryRow {
 }
 
 export const STORY_SELECT = "id, user_id, kind, image_path, text, background, duration_ms, created_at, expires_at";
-
-export interface ApiStory {
-  id: string;
-  kind: StoryKind;
-  imageUrl: string | null;
-  /** Video stories: signed video URL and length. */
-  videoUrl?: string | null;
-  durationMs?: number | null;
-  text: string | null;
-  background: StoryBackground;
-  createdAt: string;
-  expiresAt: string;
-  /** I have seen it (always true for my own). */
-  viewed: boolean;
-  /** Own stories only. */
-  viewCount?: number;
-}
-
-export interface StoryGroup {
-  user: Profile;
-  stories: ApiStory[];
-  /** At least one story I haven't seen. */
-  hasUnseen: boolean;
-}
-
-export interface StoryFeed {
-  mine: StoryGroup | null;
-  friends: StoryGroup[];
-}
 
 /* ---------------- images ---------------- */
 
@@ -234,29 +203,6 @@ export async function canViewStories(
 
 /* ---------------- feed ---------------- */
 
-async function signImages(supabase: SupabaseClient, paths: string[]): Promise<Map<string, string>> {
-  const urls = new Map<string, string>();
-
-  if (paths.length === 0) {
-    return urls;
-  }
-
-  const { data, error } = await supabase.storage.from(STORY_BUCKET).createSignedUrls(paths, SIGNED_URL_SECONDS);
-
-  if (error) {
-    console.error("Failed to sign story images:", error);
-    return urls;
-  }
-
-  for (const item of data ?? []) {
-    if (item.path && item.signedUrl) {
-      urls.set(item.path, item.signedUrl);
-    }
-  }
-
-  return urls;
-}
-
 function toBackground(value: string | null): StoryBackground {
   return (STORY_BACKGROUNDS as readonly string[]).includes(value ?? "")
     ? (value as StoryBackground)
@@ -301,8 +247,9 @@ export async function loadStoryFeed(supabase: SupabaseClient, userId: string): P
     myStoryIds.length > 0
       ? supabase.from("story_views").select("story_id").in("story_id", myStoryIds)
       : Promise.resolve({ data: [], error: null }),
-    signImages(
+    signUrls(
       supabase,
+      STORY_BUCKET,
       rows.map((row) => row.image_path).filter((path): path is string => Boolean(path)),
     ),
   ]);

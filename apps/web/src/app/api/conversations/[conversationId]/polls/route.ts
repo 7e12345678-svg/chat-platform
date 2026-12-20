@@ -6,7 +6,8 @@ import {
   membershipErrorResponse,
 } from "@/lib/chat/membership";
 import { MESSAGE_SELECT, toApiMessages, type MessageRow } from "@/lib/chat/message-api";
-import { PollInputSchema, pollPreview } from "@/lib/chat/rich";
+import { pollPreview } from "@/lib/chat/rich";
+import { PollInputSchema } from "@/lib/chat/rich-schemas";
 import { notifyNewMessage, schedulePush } from "@/lib/push";
 import { rateLimitResponse } from "@/lib/rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";

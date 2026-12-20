@@ -168,6 +168,39 @@ export function upsertMessage(
   );
 }
 
+/**
+ * The newest page again, after a pause: what was missed is added and
+ * changes are taken over, while older pages that were loaded before stay.
+ * null when so much was missed that the two don't connect.
+ */
+export function addNewestPage(
+  loaded: Message[],
+  page: Message[],
+): Message[] | null {
+  const start = loaded.findIndex((message) => message.id === page[0]?.id);
+
+  if (start === -1) {
+    return null;
+  }
+
+  const ids = new Set(page.map((message) => message.id));
+  const sentAt = (message: Message) => Date.parse(message.createdAt ?? "");
+  const newest = sentAt(page[page.length - 1]);
+
+  return [
+    ...loaded.slice(0, start),
+    ...page,
+    // Still being sent, or it came in while the page was loading.
+    ...loaded
+      .slice(start)
+      .filter(
+        (message) =>
+          !ids.has(message.id) &&
+          (isPendingMessage(message) || sentAt(message) > newest),
+      ),
+  ];
+}
+
 export function mapRealtimeMessage(
   message: RealtimeMessage,
   currentUserId?: string,

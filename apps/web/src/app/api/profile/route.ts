@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth/requireUser";
+import { mapOwnProfileRow, OWN_PROFILE_SELECT, type ProfileRow } from "@/lib/profiles/profile";
 import {
   DisplayNameSchema,
-  mapOwnProfileRow,
   MessagePrivacySchema,
-  OWN_PROFILE_SELECT,
   StatusInputSchema,
   UsernameSchema,
-  type ProfileRow,
-} from "@/lib/profiles/profile";
+} from "@/lib/profiles/profile-schemas";
 import { isAdmin } from "@/lib/moderation";
 import { BioSchema } from "@/lib/social";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";

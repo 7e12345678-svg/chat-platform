@@ -27,7 +27,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import { POST } from "./password/route";
-import { DELETE } from "./route";
+import { DELETE, GET } from "./route";
 
 const ME = { id: "11111111-1111-4111-8111-111111111111", email: "me@example.test" };
 
@@ -190,5 +190,39 @@ describe("deleteAccountData", () => {
 
     const cleared = fake.calls.find((call) => call.table === "messages" && call.operation === "update");
     expect(cleared?.payload).toMatchObject({ content: null, image_url: null });
+  });
+});
+
+describe("accounts without a password (Google, Apple, phone)", () => {
+  const google = (minutesAgo: number) => ({
+    ...ME,
+    identities: [{ provider: "google" }],
+    last_sign_in_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+  });
+
+  it("GET says how I sign in", async () => {
+    mockRequireUser.mockResolvedValue(google(1));
+    expect((await (await GET()).json()).data).toEqual({ hasPassword: false, methods: ["google"] });
+
+    mockRequireUser.mockResolvedValue({ ...ME, identities: [{ provider: "email" }, { provider: "google" }] });
+    expect((await (await GET()).json()).data).toEqual({ hasPassword: true, methods: ["email", "google"] });
+  });
+
+  it("deletes right after signing in, without a password", async () => {
+    mockRequireUser.mockResolvedValue(google(1));
+    expect((await DELETE(request("DELETE", { confirm: "DELETE" }))).status).toBe(200);
+    expect(mockDeleteUser).toHaveBeenCalledWith(ME.id);
+  });
+
+  it("asks to sign in again after 10 minutes", async () => {
+    mockRequireUser.mockResolvedValue(google(11));
+    expect((await DELETE(request("DELETE", { confirm: "DELETE" }))).status).toBe(403);
+    expect(mockDeleteUser).not.toHaveBeenCalled();
+  });
+
+  it("still needs the password when there is one", async () => {
+    mockRequireUser.mockResolvedValue({ ...google(1), identities: [{ provider: "email" }, { provider: "google" }] });
+    expect((await DELETE(request("DELETE", { confirm: "DELETE" }))).status).toBe(400);
+    expect(mockDeleteUser).not.toHaveBeenCalled();
   });
 });

@@ -10,7 +10,8 @@ function jsonError(message: string, status: number) {
 
 /**
  * GET /api/users/suggestions
- * data: FeedPerson[]: friends of friends, then people who follow me.
+ * data: FeedPerson[]: friends of friends, people who follow me, then recently
+ * active people.
  */
 export async function GET() {
   const user = await requireUser();

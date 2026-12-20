@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Lock, Newspaper, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, Gauge, Newspaper, ShieldCheck, Trash2 } from "lucide-react";
 
+import { AdminsOnly } from "@/components/admin/AdminsOnly";
 import { getLocale, t } from "@/lib/i18n";
-import { REPORT_REASONS, type AdminAction, type AdminReport, type ReportStatus } from "@/lib/moderation";
+import { REPORT_REASONS, type AdminAction, type AdminReport, type ReportStatus } from "@/lib/moderation-shared";
 
 /* ============================================================
  * /admin: moderation queue (profiles.is_admin only)
@@ -115,16 +116,7 @@ export default function AdminReports() {
   };
 
   if (forbidden) {
-    return (
-      <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-(--background) p-6 text-center text-(--text-primary)">
-        <Lock aria-hidden="true" size={40} className="text-(--text-muted)" />
-        <h1 className="text-lg font-semibold">{t("Admins only")}</h1>
-        <p className="text-sm text-(--text-muted)">{t("Your account doesn't have access to this page.")}</p>
-        <Link href="/" className="inline-flex items-center gap-1 text-sm text-(--primary) hover:underline">
-          <ArrowLeft aria-hidden="true" size={16} /> {t("Back to chats")}
-        </Link>
-      </main>
-    );
+    return <AdminsOnly />;
   }
 
   const actionButton = (report: AdminReport, action: AdminAction, label: string, danger = false) => (
@@ -143,7 +135,7 @@ export default function AdminReports() {
 
   return (
     <main className="min-h-dvh bg-(--background) text-(--text-primary)">
-      <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-(--border) bg-(--background) px-4 py-3">
+      <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-(--border) bg-(--background) px-4 py-3">
         <div className="flex items-center gap-3">
           <Link href="/" className="rounded-md p-1.5 text-(--text-secondary) hover:bg-(--surface-hover)" aria-label={t("Back to chats")}>
             <ArrowLeft aria-hidden="true" size={20} />
@@ -151,6 +143,9 @@ export default function AdminReports() {
           <h1 className="flex items-center gap-2 text-lg font-semibold">
             <ShieldCheck aria-hidden="true" size={20} className="text-(--primary)" /> {t("Moderation")}
           </h1>
+          <Link href="/admin/speed" className="rounded-md p-1.5 text-(--text-secondary) hover:bg-(--surface-hover)" aria-label={t("Speed")} title={t("Speed")}>
+            <Gauge aria-hidden="true" size={20} />
+          </Link>
         </div>
         <div className="flex gap-1 rounded-xl bg-(--surface) p-1" role="tablist">
           {STATUSES.map((item) => (

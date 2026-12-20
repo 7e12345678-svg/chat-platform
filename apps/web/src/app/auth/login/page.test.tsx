@@ -19,6 +19,9 @@ import userEvent from "@testing-library/user-event";
 
 import LoginPage from "./page";
 
+// Has its own tests; here its provider check would use up the mocked fetch.
+vi.mock("@/components/auth/SocialLogin", () => ({ SocialLogin: () => null }));
+
 afterEach(() => {
   cleanup();
 });

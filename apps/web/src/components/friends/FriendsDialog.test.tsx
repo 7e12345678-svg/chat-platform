@@ -176,4 +176,32 @@ describe("FriendsDialog", () => {
       ),
     );
   });
+
+  it("with no friends yet, suggests people to add", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      okResponse(
+        url === "/api/users/suggestions" ? [{ ...sok, isFollowing: false, followsMe: false, mutualCount: 2 }] : {},
+      ),
+    );
+    const onChanged = vi.fn();
+
+    render(
+      <FriendsDialog
+        open
+        initialTab="friends"
+        overview={{ friends: [], incoming: [], outgoing: [], blocked: [] }}
+        onClose={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    expect(await screen.findByText("2 mutual friends")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add friend" }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/friends/requests",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ userId: sok.id }) }),
+    );
+  });
 });

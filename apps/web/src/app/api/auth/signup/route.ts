@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import {
   DisplayNameSchema,
   UsernameSchema,
-} from "@/lib/profiles/profile";
+} from "@/lib/profiles/profile-schemas";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
 /**

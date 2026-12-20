@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 
-import { LocationDialog } from "@/components/chat/LocationDialog";
+import { LocationDialog, PollDialog, StickerPicker } from "@/components/app/parts";
 import type { MessageLocation } from "@/lib/chat/location";
 import { ArrowUp, ChartBar, FileText, MapPin, Mic, Paperclip, SendHorizontal, Smile, Sticker, Trash2, X } from "lucide-react";
 
@@ -23,10 +23,9 @@ import {
 
 import { Avatar } from "@/components/ui/Avatar";
 import { formatAudioTime } from "@/components/chat/AudioPlayer";
-import { PollDialog } from "@/components/chat/PollDialog";
-import { StickerPicker } from "@/components/chat/StickerPicker";
 import type { PollInput } from "@/lib/chat/rich";
 import { getInitial } from "@/lib/profiles/profile";
+import { canShrink } from "@/lib/shrink-photo";
 import {
   MAX_VOICE_DURATION_MS,
   useVoiceRecorder,
@@ -348,10 +347,11 @@ export function MessageComposer({
     }
 
     /* --------------------------------------------------------
-     * Validate type and size (images 5 MB, files 10 MB).
+     * Validate type and size (images 5 MB, files 10 MB). A big
+     * camera photo is fine: it is made smaller when it's sent.
      * -------------------------------------------------------- */
 
-    const validationError = validateAttachment(file);
+    const validationError = canShrink(file) ? null : validateAttachment(file);
 
     if (validationError) {
       alert(validationError);
@@ -1069,9 +1069,9 @@ export function MessageComposer({
         {t("Enter to send · Shift + Enter for new line")} · **bold** _italic_ `code`
       </div>
 
-      {onCreatePoll && (
+      {onCreatePoll && showPollDialog && (
         <PollDialog
-          open={showPollDialog}
+          open
           onClose={() => setShowPollDialog(false)}
           onCreate={onCreatePoll}
         />

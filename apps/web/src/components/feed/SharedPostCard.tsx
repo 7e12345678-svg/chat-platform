@@ -102,7 +102,7 @@ export function SharedPostCard({
         <span className="relative block aspect-square w-full bg-black">
           {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={thumb} alt="" className="h-full w-full object-cover" />
+            <img src={thumb} alt="" loading="lazy" className="h-full w-full object-cover" />
           ) : (
             <span className="flex h-full items-center justify-center text-white/70"><Play aria-hidden="true" size={32} fill="currentColor" /></span>
           )}

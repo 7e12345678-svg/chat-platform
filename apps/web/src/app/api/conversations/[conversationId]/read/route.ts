@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth/requireUser";
+import { updateLastRead } from "@/lib/chat/membership";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
 interface RouteContext {
@@ -30,12 +31,12 @@ export async function POST(_request: Request, { params }: RouteContext) {
   const { conversationId } = await params;
   const lastReadAt = new Date().toISOString();
 
-  const { data, error } = await createSupabaseAdminClient()
-    .from("conversation_members")
-    .update({ last_read_at: lastReadAt })
-    .eq("conversation_id", conversationId)
-    .eq("user_id", user.id)
-    .select("conversation_id");
+  const { data, error } = await updateLastRead(
+    createSupabaseAdminClient(),
+    conversationId,
+    user.id,
+    lastReadAt,
+  );
 
   if (error) {
     console.error("Failed to mark conversation as read:", error);

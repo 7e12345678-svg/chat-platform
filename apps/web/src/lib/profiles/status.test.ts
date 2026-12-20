@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { formatStatus, mapProfileRow, readStatus, StatusInputSchema } from "./profile";
+import { formatStatus, mapProfileRow, readStatus } from "./profile";
+import { StatusInputSchema } from "./profile-schemas";
 
 const row = {
   id: "u1",

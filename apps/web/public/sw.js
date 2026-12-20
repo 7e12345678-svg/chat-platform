@@ -9,19 +9,27 @@
  * - Clicking a notification focuses an open window and opens the
  *   conversation, or opens a new window at payload.url.
  *
- * Offline: the app page, its scripts, chats, messages, the feed
- * and photos are fetched from the network first; the last good
- * copy is kept and used only when the network fails. Personal
- * copies (api-*, media-*) are deleted on sign-out by the page
- * (src/lib/offline.ts).
+ * Offline and speed:
+ * - the app page, chats, messages and the feed come from the
+ *   network; the last good copy is used when there's none
+ * - scripts, styles and photos never change once made, so their
+ *   copy is used first and the network only once
+ * Copies are always saved after the page has its answer.
+ * Personal ones (api-*, media-*) are deleted on sign-out by the
+ * page (src/lib/offline.ts).
+ *
+ * Tests: src/test/service-worker.test.ts
  * ============================================================ */
 
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 const PAGE_CACHE = `page-${CACHE_VERSION}`;
+const STATIC_CACHE = `static-${CACHE_VERSION}`;
 const API_CACHE = `api-${CACHE_VERSION}`;
 const MEDIA_CACHE = `media-${CACHE_VERSION}`;
-const OWN_CACHES = [PAGE_CACHE, API_CACHE, MEDIA_CACHE];
-const MEDIA_LIMIT = 120;
+const OWN_CACHES = [PAGE_CACHE, STATIC_CACHE, API_CACHE, MEDIA_CACHE];
+
+/** Most copies kept per cache; the oldest go first. */
+const LIMITS = { [PAGE_CACHE]: 1, [STATIC_CACHE]: 150, [API_CACHE]: 150, [MEDIA_CACHE]: 120 };
 
 /** Data worth showing offline (GET only). */
 const OFFLINE_API = [
@@ -49,67 +57,73 @@ self.addEventListener("activate", (event) => {
       const names = await caches.keys();
       await Promise.all(
         names
-          .filter((name) => /^(page|api|media)-/.test(name) && !OWN_CACHES.includes(name))
+          .filter((name) => /^(page|static|api|media)-/.test(name) && !OWN_CACHES.includes(name))
           .map((name) => caches.delete(name)),
       );
+
+      // The browser asks for the page while this worker starts,
+      // instead of after it.
+      if (self.registration.navigationPreload) {
+        await self.registration.navigationPreload.enable();
+      }
+
       await self.clients.claim();
     })(),
   );
 });
 
-/** Network first; keep good answers; fall back to the copy. */
-async function networkFirst(request, cacheName, cacheKey = request) {
-  try {
-    const response = await fetch(request);
+/** Save a copy in the background. A full disk never breaks the answer. */
+function keepCopy(event, cacheName, key, response) {
+  const copy = response.clone();
 
-    if (response.ok && response.status === 200) {
+  event.waitUntil(
+    (async () => {
       const cache = await caches.open(cacheName);
-      await cache.put(cacheKey, response.clone());
-    }
+      await cache.put(key, copy);
+      const keys = await cache.keys();
+      const extra = Math.max(0, keys.length - LIMITS[cacheName]);
+      await Promise.all(keys.slice(0, extra).map((old) => cache.delete(old)));
+    })().catch(() => undefined),
+  );
+}
 
+/** The page: what the browser already asked for, or ask now. */
+async function load(event) {
+  return (await event.preloadResponse) || fetch(event.request);
+}
+
+/** Things that change: the copy only when there's no connection. */
+async function networkFirst(event, cacheName, key = event.request) {
+  try {
+    const response = await load(event);
+    if (response.status === 200) keepCopy(event, cacheName, key, response);
     return response;
   } catch (error) {
-    const copy = await caches.match(cacheKey, { cacheName });
+    const copy = await caches.match(key, { cacheName });
     if (copy) return copy;
     throw error;
   }
 }
 
-/** Keep a copy; a full storage quota or odd response never breaks the photo. */
-async function keepMediaCopy(cache, request, response) {
-  try {
-    await cache.put(request, response);
-    const keys = await cache.keys();
-    // Oldest first: forget the extras.
-    await Promise.all(keys.slice(0, Math.max(0, keys.length - MEDIA_LIMIT)).map((key) => cache.delete(key)));
-  } catch {
-    // Not kept: the photo still shows.
-  }
+/** Things that never change: the copy if there is one. */
+async function cacheFirst(event, cacheName, key, ask, mayKeep = () => true) {
+  const copy = await caches.match(key, { cacheName }).catch(() => undefined);
+  if (copy) return copy;
+
+  const response = await ask();
+  // Only complete answers are kept.
+  if (response.status === 200 && mayKeep(response)) keepCopy(event, cacheName, key, response);
+  return response;
 }
 
-/** Photos: the copy if there is one, else the network (kept). */
-async function cacheFirstMedia(event) {
-  const { request } = event;
-  let cache = null;
+/** Production files have a hash in their name; development's don't. */
+function isImmutable(response) {
+  return (response.headers.get("cache-control") || "").includes("immutable");
+}
 
-  try {
-    cache = await caches.open(MEDIA_CACHE);
-    const copy = await cache.match(request);
-    if (copy) return copy;
-  } catch {
-    cache = null;
-  }
-
-  // Storage allows CORS: a readable answer can be checked and kept
-  // (an opaque one can't). Fall back to the page's own request.
-  const response = await fetch(request.url, { mode: "cors", credentials: "omit" }).catch(() => fetch(request));
-
-  // Only complete answers are kept.
-  if (cache && response.ok && response.status === 200) {
-    event.waitUntil(keepMediaCopy(cache, request, response.clone()));
-  }
-
-  return response;
+/** A private photo's URL gets a new token now and then; the photo stays the same. */
+function photoKey(url) {
+  return url.pathname.includes("/object/sign/") ? url.origin + url.pathname : url.href;
 }
 
 function offlineJson() {
@@ -117,6 +131,10 @@ function offlineJson() {
     status: 503,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function offlinePage() {
+  return new Response("You're offline", { status: 503, headers: { "Content-Type": "text/plain" } });
 }
 
 self.addEventListener("fetch", (event) => {
@@ -127,34 +145,34 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
 
   if (url.origin === self.location.origin) {
-    // The app page (any navigation): offline, show the last copy of "/".
+    // The app page: offline, show the last copy of "/".
     if (request.mode === "navigate") {
-      if (url.pathname === "/") {
-        event.respondWith(
-          networkFirst(request, PAGE_CACHE, "/").catch(
-            () => new Response("You're offline", { status: 503, headers: { "Content-Type": "text/plain" } }),
-          ),
-        );
-      }
+      event.respondWith(url.pathname === "/" ? networkFirst(event, PAGE_CACHE, "/").catch(offlinePage) : load(event));
       return;
     }
 
-    // Scripts and styles of the app.
     if (url.pathname.startsWith("/_next/static/")) {
-      event.respondWith(networkFirst(request, PAGE_CACHE));
+      event.respondWith(cacheFirst(event, STATIC_CACHE, request, () => fetch(request), isImmutable));
       return;
     }
 
-    if (OFFLINE_API.some((pattern) => pattern.test(url.pathname))) {
-      event.respondWith(networkFirst(request, API_CACHE).catch(offlineJson));
+    // Refreshing single messages (?ids=…) isn't worth a copy.
+    if (OFFLINE_API.some((pattern) => pattern.test(url.pathname)) && !url.searchParams.has("ids")) {
+      event.respondWith(networkFirst(event, API_CACHE).catch(offlineJson));
     }
 
     return;
   }
 
-  // Photos and avatars from Supabase Storage (not videos: too big).
+  // Photos from Supabase Storage (not videos: too big).
   if (request.destination === "image" && url.pathname.includes("/storage/v1/")) {
-    event.respondWith(cacheFirstMedia(event));
+    event.respondWith(
+      cacheFirst(event, MEDIA_CACHE, photoKey(url), () =>
+        // Storage allows CORS: a readable answer can be checked and
+        // kept (an opaque one can't). Else the page's own request.
+        fetch(request.url, { mode: "cors", credentials: "omit" }).catch(() => fetch(request)),
+      ),
+    );
   }
 });
 

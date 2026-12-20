@@ -18,6 +18,7 @@ import {
 import {
   checkConversationMembership,
   membershipErrorResponse,
+  updateLastRead,
 } from "@/lib/chat/membership";
 import { isUuid } from "@/lib/profiles/profile";
 import { notifyNewMessage, previewForPush, schedulePush } from "@/lib/push";
@@ -293,21 +294,31 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
   const requestedStatus = body?.status === "delivered" ? "delivered" : "read";
 
-  const { data, error } = await supabase
-    .from("messages")
-    .update({ status: requestedStatus, updated_at: new Date().toISOString() })
-    .eq("conversation_id", conversationId)
-    .in("id", messageIds)
-    .neq("sender_id", user.id)
-    .in(
-      "status",
-      requestedStatus === "delivered" ? ["sent"] : ["sent", "delivered"],
-    )
-    .select("id, conversation_id, sender_id, content, status, created_at, updated_at");
+  const [{ data, error }, lastRead] = await Promise.all([
+    supabase
+      .from("messages")
+      .update({ status: requestedStatus, updated_at: new Date().toISOString() })
+      .eq("conversation_id", conversationId)
+      .in("id", messageIds)
+      .neq("sender_id", user.id)
+      .in(
+        "status",
+        requestedStatus === "delivered" ? ["sent"] : ["sent", "delivered"],
+      )
+      .select("id, conversation_id, sender_id, content, status, created_at, updated_at"),
+    // Reading messages also moves my last read time.
+    requestedStatus === "read"
+      ? updateLastRead(supabase, conversationId, user.id)
+      : null,
+  ]);
 
   if (error) {
     console.error("Failed to update message status:", error);
     return jsonError("Failed to update message status", 500);
+  }
+
+  if (lastRead?.error) {
+    console.error("Failed to update the last read time:", lastRead.error);
   }
 
   return NextResponse.json({ success: true, data });

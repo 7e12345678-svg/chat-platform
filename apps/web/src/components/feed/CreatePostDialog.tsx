@@ -17,6 +17,7 @@ import {
 } from "@/lib/posts-shared";
 import { apiRequest, capturePoster, readMediaSize, toLocalInputValue, uploadToSignedUrl } from "@/lib/posts-client";
 import { getInitial, type Profile } from "@/lib/profiles/profile";
+import { canShrink, shrinkPhotos } from "@/lib/shrink-photo";
 
 export interface CreatePostDialogProps {
   open: boolean;
@@ -57,7 +58,7 @@ export function CreatePostDialog(props: CreatePostDialogProps) {
 function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }: CreatePostDialogProps) {
   const [isReel, setIsReel] = useState(reel);
   const [caption, setCaption] = useState("");
-  const [visibility, setVisibility] = useState<PostVisibility>("friends");
+  const [visibility, setVisibility] = useState<PostVisibility>("public");
   const [files, setFiles] = useState<File[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -97,7 +98,8 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
     const picked = [...(list ?? [])];
 
     for (const file of picked) {
-      const problem = validatePostFile(file);
+      // Big camera photos get smaller before the upload.
+      const problem = canShrink(file) ? null : validatePostFile(file);
 
       if (problem) {
         setError(t(problem));
@@ -160,13 +162,18 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
     let media: { path: string; width?: number; height?: number; duration?: number; posterPath?: string }[] = [];
 
     if (files.length > 0) {
+      const ready = await shrinkPhotos(files);
+      const problem = ready.map(validatePostFile).find(Boolean);
+
+      if (problem) return fail(t(problem));
+
       // A still frame for each video, uploaded with it.
       const [infos, posters] = await Promise.all([
-        Promise.all(files.map(readMediaSize)),
-        Promise.all(files.map((file) => (file.type.startsWith("video/") ? capturePoster(file) : Promise.resolve(null)))),
+        Promise.all(ready.map(readMediaSize)),
+        Promise.all(ready.map((file) => (file.type.startsWith("video/") ? capturePoster(file) : Promise.resolve(null)))),
       ]);
       const posterFiles = posters.map((blob) => (blob ? new File([blob], "poster.jpg", { type: "image/jpeg" }) : null));
-      const all = [...files, ...posterFiles.filter((file): file is File => file !== null)];
+      const all = [...ready, ...posterFiles.filter((file): file is File => file !== null)];
 
       const prepared = await apiRequest<{ uploads: Upload[] }>(
         "/api/posts/uploads",
@@ -286,8 +293,8 @@ function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }:
                 disabled={busy}
                 className="mt-0.5 rounded-md border border-(--border) bg-(--background) px-2 py-0.5 text-xs text-(--text-secondary)"
               >
-                <option value="friends">{t("Friends")}</option>
                 <option value="public">{t("Public")}</option>
+                <option value="friends">{t("Friends")}</option>
               </select>
             </div>
           </div>

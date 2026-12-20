@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetCache } from "@/lib/cache";
 
 import { describeMessage, toApiMessages, type MessageRow } from "../message-api";
 import { createFakeSupabase } from "@/test/fakeSupabase";
@@ -29,21 +31,19 @@ function row(overrides: Partial<MessageRow>): MessageRow {
 function setup(extraRows: MessageRow[] = []) {
   const fake = createFakeSupabase(() => ({ data: extraRows, error: null }));
   const createSignedUrls = vi.fn(async (paths: string[]) => ({
-    data: paths.map((path) => ({ path, signedUrl: `https://signed/${path}` })),
-    error: null,
-  }));
-  const createSignedUrl = vi.fn(async (path: string, _ttl: number, options: { download: string }) => ({
-    data: { signedUrl: `https://download/${path}?name=${options.download}` },
+    data: paths.map((path) => ({ path, signedUrl: `https://signed/${path}?token=t` })),
     error: null,
   }));
 
   const client = {
     ...fake.client,
-    storage: { from: () => ({ createSignedUrls, createSignedUrl }) },
+    storage: { from: () => ({ createSignedUrls }) },
   } as unknown as SupabaseClient;
 
-  return { client, calls: fake.calls, createSignedUrls, createSignedUrl };
+  return { client, calls: fake.calls, createSignedUrls };
 }
+
+beforeEach(() => resetCache());
 
 describe("toApiMessages", () => {
   it("maps sender, text and signs images", async () => {
@@ -59,7 +59,7 @@ describe("toApiMessages", () => {
       sender: "other",
       senderId: DARA,
       text: "",
-      imageUrl: "https://signed/u/c1/a.png",
+      imageUrl: "https://signed/u/c1/a.png?token=t",
       file: null,
       deleted: false,
     });
@@ -85,9 +85,26 @@ describe("toApiMessages", () => {
       name: "report.pdf",
       size: 2048,
       type: "application/pdf",
-      url: `https://download/${ME}/c1/123e4567-e89b-12d3-a456-426614174000-report.pdf?name=report.pdf`,
+      url: `https://signed/${ME}/c1/123e4567-e89b-12d3-a456-426614174000-report.pdf?token=t&download=report.pdf`,
       voiceDurationMs: null,
     });
+  });
+
+  it("signs all files of a page in one request, and keeps Khmer names", async () => {
+    const { client, createSignedUrls } = setup();
+    const file = (id: string, path: string, name: string) => row({ id, file_path: path, file_name: name });
+
+    const messages = await toApiMessages(
+      client,
+      [file("m1", "u/c1/x-_.pdf", "របាយការណ៍ 1.pdf"), file("m2", "u/c1/y-a.zip", "a.zip")],
+      ME,
+    );
+
+    expect(createSignedUrls).toHaveBeenCalledTimes(1);
+    expect(messages.map((message) => new URL(message.file!.url!).searchParams.get("download"))).toEqual([
+      "របាយការណ៍ 1.pdf",
+      "a.zip",
+    ]);
   });
 
   it("hides the content of deleted messages", async () => {

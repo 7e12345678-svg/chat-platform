@@ -267,6 +267,31 @@ describe("MessageComposer file attachments", () => {
     expect(onSendMessage).toHaveBeenCalledWith("", pdf);
   });
 
+  it("takes a big camera photo (made smaller when it's sent), but not a big GIF", () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => undefined);
+    vi.stubGlobal("createImageBitmap", vi.fn());
+    const big = (name: string, type: string) => {
+      const file = new File(["x"], name, { type });
+      Object.defineProperty(file, "size", { value: 8 * 1024 * 1024 });
+      return file;
+    };
+    const onSendMessage = vi.fn();
+    render(<MessageComposer onSendMessage={onSendMessage} onTypingChange={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("Attach image"), { target: { files: [big("moving.gif", "image/gif")] } });
+    expect(alertSpy).toHaveBeenCalledWith("Images must be 5 MB or smaller");
+
+    alertSpy.mockClear();
+    const photo = big("camera.jpg", "image/jpeg");
+    fireEvent.change(screen.getByLabelText("Attach image"), { target: { files: [photo] } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(onSendMessage).toHaveBeenCalledWith("", photo);
+
+    alertSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it("rejects unsupported files", () => {
     const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => undefined);
 

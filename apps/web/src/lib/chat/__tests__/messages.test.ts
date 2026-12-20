@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addNewestPage,
   appendMessage,
   describeMessageForPreview,
   isPendingMessage,
@@ -301,5 +302,38 @@ describe("pending (sending) messages", () => {
     expect(upsertMessage([pending], { ...saved, text: "Other" })).toHaveLength(2);
     // Someone else's message never replaces mine.
     expect(upsertMessage([pending], { ...saved, sender: "other" })).toHaveLength(2);
+  });
+});
+
+describe("addNewestPage: the newest messages again, after a pause", () => {
+  const message = (id: string, minute: number, text = id) => ({
+    id,
+    sender: "other" as const,
+    text,
+    time: "8:00 AM",
+    createdAt: `2026-12-20T08:${String(minute).padStart(2, "0")}:00.000Z`,
+  });
+  const ids = (messages: { id: string }[] | null) => messages?.map(({ id }) => id);
+
+  it("adds what was missed, and keeps older pages and what is still being sent", () => {
+    const loaded = [message("old", 1), message("a", 10), message("b", 11), message("local-1", 12)];
+    const page = [message("a", 10), message("b", 11, "edited"), message("c", 13)];
+
+    const result = addNewestPage(loaded, page);
+    expect(ids(result)).toEqual(["old", "a", "b", "c", "local-1"]);
+    expect(result?.[2].text).toBe("edited");
+  });
+
+  it("keeps a message that came in while the page was loading", () => {
+    expect(ids(addNewestPage([message("a", 10), message("d", 14)], [message("a", 10), message("c", 13)]))).toEqual(["a", "c", "d"]);
+  });
+
+  it("drops a message that is gone", () => {
+    expect(ids(addNewestPage([message("a", 10), message("b", 11), message("c", 13)], [message("a", 10), message("c", 13)]))).toEqual(["a", "c"]);
+  });
+
+  it("says so when too much was missed for the two to connect", () => {
+    expect(addNewestPage([message("old", 1)], [message("x", 30), message("y", 31)])).toBeNull();
+    expect(addNewestPage([message("old", 1)], [])).toBeNull();
   });
 });

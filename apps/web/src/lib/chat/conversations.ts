@@ -204,11 +204,20 @@ export async function loadConversationSummaries(
   const otherMembers = otherMembersResult.data as MemberRow[];
 
   /* ----------------------------------------------------------
-   * 3. Profiles of the other members.
+   * 3. Profiles of the people in one-to-one chats. (Of a group
+   *    the list only shows how many there are.)
    * ---------------------------------------------------------- */
 
+  const directIds = new Set(
+    conversations.filter((row) => row.kind === "direct").map((row) => row.id),
+  );
   const otherUserIds = [
-    ...new Set(otherMembers.map((row) => row.user_id).filter(isUuid)),
+    ...new Set(
+      otherMembers
+        .filter((row) => directIds.has(row.conversation_id))
+        .map((row) => row.user_id)
+        .filter(isUuid),
+    ),
   ];
 
   const profilesById = new Map<string, Profile>();

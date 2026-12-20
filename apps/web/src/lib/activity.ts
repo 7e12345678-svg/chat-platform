@@ -5,6 +5,7 @@ import { extractMentionUsernames } from "@/lib/chat/mentions";
 import { POST_BUCKET, type ActivityKind, type ApiActivity } from "@/lib/posts-shared";
 import { mapProfileRow, PROFILE_SELECT, type ProfileRow } from "@/lib/profiles/profile";
 import { schedulePush, sendPushToUsers } from "@/lib/push";
+import { signUrls } from "@/lib/signed-urls";
 
 /* ============================================================
  * ACTIVITY NOTIFICATIONS
@@ -215,18 +216,7 @@ export async function loadActivity(
     if (path) thumbPaths.set(post.id, path);
   }
 
-  const signed = new Map<string, string>();
-
-  if (thumbPaths.size > 0) {
-    const { data: urls } = await supabase.storage
-      .from(POST_BUCKET)
-      .createSignedUrls([...new Set(thumbPaths.values())], 60 * 60);
-
-    for (const item of urls ?? []) {
-      if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
-    }
-  }
-
+  const signed = await signUrls(supabase, POST_BUCKET, [...thumbPaths.values()]);
   const items: ApiActivity[] = [];
 
   for (const row of rows) {

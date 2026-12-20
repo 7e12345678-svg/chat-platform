@@ -35,6 +35,9 @@ const nextConfig: NextConfig = {
     ];
   },
   images: {
+    // A new profile photo always gets a new address, so browsers
+    // may keep one for a month (the default is 4 hours).
+    minimumCacheTTL: 31 * 24 * 60 * 60,
     // Profile photos from the public Supabase "avatars" bucket.
     remotePatterns: [
       {

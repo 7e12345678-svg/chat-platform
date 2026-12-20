@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { after } from "next/server";
 import webpush from "web-push";
 
+import { runAfterResponse } from "@/lib/background";
 import { getBlockedUserIds } from "@/lib/chat/blocks";
 import { stripFormatting } from "@/lib/chat/format";
 import { getMutedUserIds } from "@/lib/chat/organize";
@@ -141,21 +141,9 @@ export async function sendPushToUsers(
   }
 }
 
-/**
- * Run push work after the response is sent. Outside a request
- * (tests, scripts) it just runs in the background.
- */
+/** Run push work after the response is sent. */
 export function schedulePush(task: () => Promise<void>) {
-  const run = () =>
-    task().catch((error) => {
-      console.error("Push task failed:", error);
-    });
-
-  try {
-    after(run);
-  } catch {
-    void run();
-  }
+  runAfterResponse("Push task", task);
 }
 
 /* ---------------- message notifications ---------------- */

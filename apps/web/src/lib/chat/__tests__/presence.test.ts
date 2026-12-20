@@ -27,14 +27,15 @@ const presenceChannel = {
 const channelMock = vi.fn(() => presenceChannel);
 const getChannelsMock = vi.fn(() => [] as Array<{ topic: string }>);
 const removeChannelMock = vi.fn();
-const getUserMock = vi.fn();
+const getSessionMock = vi.fn();
 
 vi.mock("@/lib/supabase/client", () => ({
   createSupabaseBrowserClient: () => ({
     channel: channelMock,
     getChannels: getChannelsMock,
     removeChannel: removeChannelMock,
-    auth: { getUser: getUserMock },
+    // No getUser: that one asks the server every time.
+    auth: { getSession: getSessionMock },
   }),
 }));
 
@@ -75,14 +76,14 @@ describe("subscribeToOnlineUsers", () => {
 });
 
 describe("getCurrentUserId", () => {
-  it("returns the signed-in user's id", async () => {
-    getUserMock.mockResolvedValue({ data: { user: { id: "user-1" } }, error: null });
+  it("reads the signed-in user's id from the session this browser has", async () => {
+    getSessionMock.mockResolvedValue({ data: { session: { user: { id: "user-1" } } }, error: null });
 
     await expect(getCurrentUserId()).resolves.toBe("user-1");
   });
 
   it("returns null when signed out", async () => {
-    getUserMock.mockResolvedValue({ data: { user: null }, error: null });
+    getSessionMock.mockResolvedValue({ data: { session: null }, error: null });
 
     await expect(getCurrentUserId()).resolves.toBeNull();
   });
