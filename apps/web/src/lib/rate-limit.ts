@@ -27,9 +27,14 @@ export const RATE_LIMITS = {
   groupCall: { limit: 30, windowMs: 60_000 },
   report: { limit: 10, windowMs: 60 * 60_000 },
   mfa: { limit: 10, windowMs: 15 * 60_000 },
+  /** SMS codes cost money: few per phone number. */
+  phoneCode: { limit: 5, windowMs: 60 * 60_000 },
+  phoneCodeIp: { limit: 10, windowMs: 60 * 60_000 },
+  phoneVerify: { limit: 10, windowMs: 15 * 60_000 },
   post: { limit: 30, windowMs: 60 * 60_000 },
   postUpload: { limit: 60, windowMs: 60 * 60_000 },
   postInteract: { limit: 120, windowMs: 60_000 },
+  performance: { limit: 30, windowMs: 10 * 60_000 },
 } satisfies Record<string, RateLimitRule>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

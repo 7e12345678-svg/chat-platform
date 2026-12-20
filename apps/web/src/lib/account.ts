@@ -13,6 +13,42 @@ export const NewPasswordSchema = z
   .min(8, "Password must be at least 8 characters")
   .max(72, "Password must be at most 72 characters");
 
+/* ---------------- sign-in methods ---------------- */
+
+type SignInUser = {
+  email?: string | null;
+  last_sign_in_at?: string | null;
+  identities?: { provider: string }[] | null;
+};
+
+/**
+ * Has a password (signed up with email). Google, Apple and phone
+ * accounts don't. Unknown identities: assume a password, as before.
+ */
+export function hasPassword(user: SignInUser): boolean {
+  const identities = user.identities ?? [];
+
+  if (identities.length === 0) {
+    return Boolean(user.email);
+  }
+
+  return identities.some((identity) => identity.provider === "email");
+}
+
+/** "email" | "google" | "apple" | "phone", once each. */
+export function signInMethods(user: SignInUser): string[] {
+  const methods = (user.identities ?? []).map((identity) => identity.provider);
+  return [...new Set(methods.length > 0 ? methods : user.email ? ["email"] : [])];
+}
+
+/** Without a password to confirm with, deleting needs a sign-in this recent. */
+export const RECENT_SIGN_IN_MS = 10 * 60_000;
+
+export function signedInRecently(user: SignInUser, now: number = Date.now()): boolean {
+  const at = user.last_sign_in_at ? Date.parse(user.last_sign_in_at) : Number.NaN;
+  return Number.isFinite(at) && now - at < RECENT_SIGN_IN_MS;
+}
+
 /**
  * True if `password` is the user's current password. Uses a
  * throw-away client (no cookies) and ends that extra session.

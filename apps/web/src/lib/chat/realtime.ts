@@ -1,9 +1,6 @@
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
-import type {
-  RealtimePostgresChangesPayload,
-  REALTIME_SUBSCRIBE_STATES,
-} from "@supabase/supabase-js";
+import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 
 interface MessageRow {
   id: string;
@@ -61,11 +58,6 @@ export function subscribeToMessages(
       (
         payload: RealtimePostgresChangesPayload<MessageRow>,
       ) => {
-        console.log(
-          "[Realtime INSERT]",
-          payload.new,
-        );
-
         onMessage(
           payload.new as RealtimeMessage,
         );
@@ -87,11 +79,6 @@ export function subscribeToMessages(
       (
         payload: RealtimePostgresChangesPayload<MessageRow>,
       ) => {
-        console.log(
-          "[Realtime UPDATE]",
-          payload.new,
-        );
-
         onMessage(
           payload.new as RealtimeMessage,
         );
@@ -117,15 +104,6 @@ export function subscribeToMessages(
       return;
     }
 
-    console.log(
-      "[Realtime AUTH]",
-      {
-        userId: session?.user?.id,
-        hasAccessToken:
-          Boolean(session?.access_token),
-      },
-    );
-
     if (!session?.access_token) {
       console.error(
         "[Realtime AUTH] No access token",
@@ -142,16 +120,7 @@ export function subscribeToMessages(
       session.access_token,
     );
 
-    channel.subscribe(
-      (
-        status: REALTIME_SUBSCRIBE_STATES,
-      ) => {
-        console.log(
-          `[Realtime] message:${conversationId}`,
-          status,
-        );
-      },
-    );
+    channel.subscribe();
   };
 
   void connectRealtime();
@@ -197,11 +166,6 @@ export function subscribeToReactions(
         const reaction =
           payload.new as MessageReactionRow;
 
-        console.log(
-          "[Realtime REACTION INSERT]",
-          reaction,
-        );
-
         onReaction(
           reaction.message_id,
         );
@@ -223,11 +187,6 @@ export function subscribeToReactions(
       ) => {
         const reaction =
           payload.old as Partial<MessageReactionRow>;
-
-        console.log(
-          "[Realtime REACTION DELETE]",
-          reaction,
-        );
 
         onReaction(
           typeof reaction.message_id === "string"
@@ -256,15 +215,6 @@ export function subscribeToReactions(
       return;
     }
 
-    console.log(
-      "[Realtime REACTION AUTH]",
-      {
-        userId: session?.user?.id,
-        hasAccessToken:
-          Boolean(session?.access_token),
-      },
-    );
-
     if (!session?.access_token) {
       console.error(
         "[Realtime REACTION AUTH] No access token",
@@ -277,16 +227,7 @@ export function subscribeToReactions(
       session.access_token,
     );
 
-    channel.subscribe(
-      (
-        status: REALTIME_SUBSCRIBE_STATES,
-      ) => {
-        console.log(
-          "[Realtime] message_reactions",
-          status,
-        );
-      },
-    );
+    channel.subscribe();
   };
 
   void connectRealtime();
@@ -302,10 +243,14 @@ export function subscribeToReactions(
  * policy (members only), so each user receives only messages from
  * their own conversations, including brand-new direct chats that
  * someone else just started with them.
+ *
+ * Nothing that happens while the connection is lost is sent
+ * afterwards: onReconnect is the moment to load it.
  * ============================================================
  */
 export function subscribeToInbox(
   onMessage: (message: RealtimeMessage) => void,
+  onReconnect?: () => void,
 ) {
   const supabase =
     createSupabaseBrowserClient();
@@ -347,7 +292,19 @@ export function subscribeToInbox(
       session.access_token,
     );
 
-    channel.subscribe();
+    let wasConnected = false;
+
+    channel.subscribe((status: string) => {
+      if (status !== "SUBSCRIBED") {
+        return;
+      }
+
+      if (wasConnected) {
+        onReconnect?.();
+      }
+
+      wasConnected = true;
+    });
   };
 
   void connectRealtime();

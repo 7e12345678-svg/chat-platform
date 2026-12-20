@@ -8,6 +8,7 @@ import { t, tn } from "@/lib/i18n";
 import { MAX_BIO_LENGTH, type ApiPost, type SocialProfile } from "@/lib/posts-shared";
 import { apiRequest, formatCount } from "@/lib/posts-client";
 import { getInitial, type Profile } from "@/lib/profiles/profile";
+import { shrinkPhoto } from "@/lib/shrink-photo";
 
 import { PostGridPane } from "./PostGrid";
 
@@ -304,16 +305,19 @@ function EditProfileDialog({
   const uploadCover = async (file: File | undefined) => {
     if (!file) return;
 
-    if (file.size > 5 * 1024 * 1024) {
-      setError(t("Cover photos can be at most 5 MB"));
-      return;
-    }
-
     setBusy(true);
     setError(null);
 
+    const photo = await shrinkPhoto(file);
+
+    if (photo.size > 5 * 1024 * 1024) {
+      setError(t("Cover photos can be at most 5 MB"));
+      setBusy(false);
+      return;
+    }
+
     const body = new FormData();
-    body.append("file", file);
+    body.append("file", photo);
 
     try {
       const response = await fetch("/api/profile/cover", { method: "POST", body });

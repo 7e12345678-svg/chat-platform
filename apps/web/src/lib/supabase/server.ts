@@ -2,6 +2,8 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
+import { timedFetch } from "@/lib/supabase/slow-queries";
+
 /**
  * Create a Supabase client for Next.js Server Components / Route Handlers.
  *
@@ -18,6 +20,7 @@ export async function createSupabaseServerClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     {
+      global: { fetch: timedFetch },
       cookies: {
         getAll() {
           return cookieStore.getAll();
@@ -61,6 +64,7 @@ export function createSupabaseAdminClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SECRET_KEY!,
     {
+      global: { fetch: timedFetch },
       auth: {
         autoRefreshToken: false,
         persistSession: false,

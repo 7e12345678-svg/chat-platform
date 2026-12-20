@@ -372,7 +372,7 @@ function NotificationsDialogContent({
 
                 {item.thumbnailUrl && (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={item.thumbnailUrl} alt="" className="h-10 w-10 shrink-0 rounded-md object-cover" />
+                  <img src={item.thumbnailUrl} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-md object-cover" />
                 )}
                 {!item.read && <span aria-label={t("Unread")} className="h-2 w-2 shrink-0 rounded-full bg-(--primary)" />}
               </button>

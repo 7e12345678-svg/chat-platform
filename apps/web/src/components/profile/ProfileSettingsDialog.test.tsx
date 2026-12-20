@@ -1,6 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const shrinkPhoto = vi.hoisted(() => vi.fn<(file: File, maxSide?: number) => Promise<File>>(async (file) => file));
+vi.mock("@/lib/shrink-photo", () => ({ shrinkPhoto }));
+
 import { ProfileSettingsDialog } from "./ProfileSettingsDialog";
 
 const profile = {
@@ -130,6 +133,24 @@ describe("ProfileSettingsDialog", () => {
       "/api/profile/avatar",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("makes a big camera photo small enough for a profile photo", async () => {
+    const small = new File(["small"], "me.jpg", { type: "image/jpeg" });
+    shrinkPhoto.mockResolvedValueOnce(small);
+    const fetchMock = respondWith(200, { success: true, data: profile });
+    vi.stubGlobal("fetch", fetchMock);
+    const onProfileChange = vi.fn();
+    render(<ProfileSettingsDialog open profile={profile} onClose={vi.fn()} onProfileChange={onProfileChange} />);
+
+    const camera = new File(["camera"], "me.jpg", { type: "image/jpeg" });
+    Object.defineProperty(camera, "size", { value: 6 * 1024 * 1024 });
+    fireEvent.change(screen.getByLabelText("Upload photo"), { target: { files: [camera] } });
+
+    await waitFor(() => expect(onProfileChange).toHaveBeenCalled());
+    expect(shrinkPhoto).toHaveBeenCalledWith(camera, 512);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, { body: FormData }];
+    expect((init.body.get("file") as File).size).toBe(small.size);
   });
 
   it("rejects an unsupported photo type without uploading", () => {

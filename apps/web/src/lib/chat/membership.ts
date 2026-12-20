@@ -48,6 +48,25 @@ export async function checkConversationMembership(
   return { ok: true, role: data.role === "owner" ? "owner" : "member" };
 }
 
+/**
+ * "I have seen everything in this conversation up to now": drives
+ * my unread count. Only changes my own membership row; `data` is
+ * empty for someone who isn't a member.
+ */
+export function updateLastRead(
+  supabase: SupabaseClient,
+  conversationId: string,
+  userId: string,
+  lastReadAt = new Date().toISOString(),
+) {
+  return supabase
+    .from("conversation_members")
+    .update({ last_read_at: lastReadAt })
+    .eq("conversation_id", conversationId)
+    .eq("user_id", userId)
+    .select("conversation_id");
+}
+
 /** JSON error response for a failed membership check. */
 export function membershipErrorResponse(
   result: Extract<MembershipResult, { ok: false }>,

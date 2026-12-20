@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 
 export interface AccountSettingsProps {
@@ -26,8 +26,33 @@ async function send(url: string, method: string, body: unknown): Promise<string 
   }
 }
 
+/** Provider names, for "You sign in with …". */
+const METHOD_LABELS: Record<string, string> = { google: "Google", apple: "Apple", phone: "Phone number" };
+
 /** Change password + delete account, inside Profile settings. */
 export function AccountSettings({ onAccountDeleted }: AccountSettingsProps) {
+  /* ---------- how I sign in ---------- */
+  // Until this loads, assume a password (the server checks either way).
+  const [passwordless, setPasswordless] = useState(false);
+  const [methods, setMethods] = useState<string[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void fetch("/api/account")
+      .then((response) => response.json())
+      .then((result) => {
+        if (cancelled || !result?.success) return;
+        setPasswordless(result.data.hasPassword === false);
+        setMethods(result.data.methods ?? []);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   /* ---------- change password ---------- */
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -78,7 +103,7 @@ export function AccountSettings({ onAccountDeleted }: AccountSettingsProps) {
   const handleDelete = async (event: React.FormEvent) => {
     event.preventDefault();
 
-    if (deleteConfirm !== "DELETE" || !deletePassword) {
+    if (deleteConfirm !== "DELETE" || (!passwordless && !deletePassword)) {
       return;
     }
 
@@ -86,7 +111,7 @@ export function AccountSettings({ onAccountDeleted }: AccountSettingsProps) {
     setDeleteError(null);
 
     const error = await send("/api/account", "DELETE", {
-      password: deletePassword,
+      ...(passwordless ? {} : { password: deletePassword }),
       confirm: deleteConfirm,
     });
 
@@ -103,60 +128,68 @@ export function AccountSettings({ onAccountDeleted }: AccountSettingsProps) {
   return (
     <div className="space-y-5 border-t border-(--border) p-5">
       {/* ---------------- Password ---------------- */}
-      <form onSubmit={handleChangePassword} className="space-y-2" aria-label={t("Change password")}>
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-(--text-muted)">
-          {t("Change password")}
-        </h3>
+      {passwordless ? (
+        <p className="text-sm text-(--text-secondary)">
+          {t("You sign in with {methods}, so there is no password to change.", {
+            methods: methods.map((method) => t(METHOD_LABELS[method] ?? method)).join(", "),
+          })}
+        </p>
+      ) : (
+        <form onSubmit={handleChangePassword} className="space-y-2" aria-label={t("Change password")}>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-(--text-muted)">
+            {t("Change password")}
+          </h3>
 
-        <input
-          type="password"
-          autoComplete="current-password"
-          placeholder={t("Current password")}
-          aria-label={t("Current password")}
-          value={currentPassword}
-          onChange={(event) => setCurrentPassword(event.target.value)}
-          className={inputClass}
-        />
-        <input
-          type="password"
-          autoComplete="new-password"
-          placeholder={t("New password (8+ characters)")}
-          aria-label={t("New password")}
-          value={newPassword}
-          onChange={(event) => setNewPassword(event.target.value)}
-          className={inputClass}
-        />
-        <input
-          type="password"
-          autoComplete="new-password"
-          placeholder={t("Confirm new password")}
-          aria-label={t("Confirm new password")}
-          value={confirmPassword}
-          onChange={(event) => setConfirmPassword(event.target.value)}
-          className={inputClass}
-        />
+          <input
+            type="password"
+            autoComplete="current-password"
+            placeholder={t("Current password")}
+            aria-label={t("Current password")}
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            className={inputClass}
+          />
+          <input
+            type="password"
+            autoComplete="new-password"
+            placeholder={t("New password (8+ characters)")}
+            aria-label={t("New password")}
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+            className={inputClass}
+          />
+          <input
+            type="password"
+            autoComplete="new-password"
+            placeholder={t("Confirm new password")}
+            aria-label={t("Confirm new password")}
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            className={inputClass}
+          />
 
-        {passwordError && (
-          <p role="alert" className="text-sm text-red-400">
-            {passwordError}
-          </p>
-        )}
-        {passwordSaved && (
-          <p role="status" className="text-sm text-(--success)">
-            {t("Password changed")}
-          </p>
-        )}
+          {passwordError && (
+            <p role="alert" className="text-sm text-red-400">
+              {passwordError}
+            </p>
+          )}
+          {passwordSaved && (
+            <p role="status" className="text-sm text-(--success)">
+              {t("Password changed")}
+            </p>
+          )}
 
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={passwordBusy || !currentPassword || !newPassword || !confirmPassword}
-            className="rounded-xl border border-(--border) px-4 py-2 text-sm text-(--text-primary) transition hover:bg-(--surface-hover) disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {passwordBusy ? t("Saving…") : t("Change password")}
-          </button>
-        </div>
-      </form>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={passwordBusy || !currentPassword || !newPassword || !confirmPassword}
+              className="rounded-xl border border-(--border) px-4 py-2 text-sm text-(--text-primary) transition hover:bg-(--surface-hover) disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {passwordBusy ? t("Saving…") : t("Change password")}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* ---------------- Danger zone ---------------- */}
       <div className="space-y-2 rounded-xl border border-red-500/30 p-3">
@@ -179,15 +212,21 @@ export function AccountSettings({ onAccountDeleted }: AccountSettingsProps) {
           </>
         ) : (
           <form onSubmit={handleDelete} className="space-y-2" aria-label={t("Delete account")}>
-            <input
-              type="password"
-              autoComplete="current-password"
-              placeholder={t("Your password")}
-              aria-label={t("Password to delete account")}
-              value={deletePassword}
-              onChange={(event) => setDeletePassword(event.target.value)}
-              className={inputClass}
-            />
+            {passwordless ? (
+              <p className="text-xs text-(--text-secondary)">
+                {t("You must have signed in within the last 10 minutes.")}
+              </p>
+            ) : (
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder={t("Your password")}
+                aria-label={t("Password to delete account")}
+                value={deletePassword}
+                onChange={(event) => setDeletePassword(event.target.value)}
+                className={inputClass}
+              />
+            )}
             <input
               type="text"
               placeholder='Type "DELETE" to confirm'
@@ -219,7 +258,7 @@ export function AccountSettings({ onAccountDeleted }: AccountSettingsProps) {
               </button>
               <button
                 type="submit"
-                disabled={deleteBusy || deleteConfirm !== "DELETE" || !deletePassword}
+                disabled={deleteBusy || deleteConfirm !== "DELETE" || (!passwordless && !deletePassword)}
                 className="rounded-lg bg-red-500 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {deleteBusy ? t("Deleting…") : t("Delete forever")}

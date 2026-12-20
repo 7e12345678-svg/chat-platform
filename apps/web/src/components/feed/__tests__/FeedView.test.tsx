@@ -10,6 +10,18 @@ vi.mock("@/lib/posts-client", async (importOriginal) => ({
   readMediaSize: async () => ({ width: 800, height: 600 }),
 }));
 
+/** What the browser's canvas does: camera photo in, small JPEG out. */
+const small = vi.hoisted(() => ({ photo: null as File | null }));
+vi.mock("@/lib/shrink-photo", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/shrink-photo")>();
+  return {
+    ...original,
+    canShrink: (file: { type: string; size: number }) => (small.photo ? file.type === "image/jpeg" : original.canShrink(file)),
+    shrinkPhoto: async (file: File) => small.photo ?? file,
+    shrinkPhotos: async (files: File[]) => files.map((file) => small.photo ?? file),
+  };
+});
+
 import { CreatePostDialog } from "../CreatePostDialog";
 import { FeedView } from "../FeedView";
 
@@ -69,6 +81,7 @@ function mockApi(handlers: Record<string, Handler>) {
 }
 
 beforeEach(() => {
+  small.photo = null;
   vi.stubGlobal("confirm", () => true);
 });
 
@@ -313,6 +326,47 @@ describe("FeedView", () => {
     expect(onRouteChange).toHaveBeenLastCalledWith({ kind: "explore" });
   });
 
+  it("suggests friends to someone with few friends, and sends a request", async () => {
+    const fetchMock = mockApi({
+      "/api/users/suggestions": () => [{ ...dara, isFollowing: false, followsMe: false, mutualCount: 0 }],
+      "/api/friends/requests": () => ({}),
+      "/api/posts?": () => ({ posts: [], nextCursor: null }),
+    });
+    const onFriendsChanged = vi.fn();
+
+    render(<FeedView me={me} suggestFriends onFriendsChanged={onFriendsChanged} onReport={vi.fn()} onToast={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add friend: Dara" }));
+
+    const sent = (await screen.findByRole("button", { name: "Request sent: Dara" })) as HTMLButtonElement;
+    expect(sent.disabled).toBe(true);
+    expect(onFriendsChanged).toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/friends/requests")).toBe(true);
+  });
+
+  it("a suggested person opens their profile", async () => {
+    const onRouteChange = vi.fn();
+    mockApi({
+      "/api/users/suggestions": () => [{ ...dara, isFollowing: false, followsMe: false, mutualCount: 0 }],
+      "/api/posts?": () => ({ posts: [], nextCursor: null }),
+    });
+
+    render(<FeedView me={me} suggestFriends onRouteChange={onRouteChange} onReport={vi.fn()} onToast={vi.fn()} />);
+
+    const card = await screen.findByRole("region", { name: "People you may know" });
+    fireEvent.click(within(card).getByRole("button", { name: /@dara/ }));
+    await waitFor(() => expect(onRouteChange).toHaveBeenLastCalledWith({ kind: "profile", id: dara.id }));
+  });
+
+  it("no suggestions once there are enough friends", async () => {
+    const fetchMock = mockApi({ "/api/posts?": () => ({ posts: [], nextCursor: null }) });
+
+    render(<FeedView me={me} onReport={vi.fn()} onToast={vi.fn()} />);
+
+    await screen.findByText("No posts yet");
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/users/suggestions")).toBe(false);
+  });
+
   it("shows an empty state", async () => {
     mockApi({ "/api/posts?": () => ({ posts: [], nextCursor: null }) });
 
@@ -330,7 +384,8 @@ describe("CreatePostDialog", () => {
     render(<CreatePostDialog open me={me} onClose={vi.fn()} onCreated={onCreated} />);
 
     fireEvent.change(screen.getByLabelText("Caption"), { target: { value: "Hello world" } });
-    fireEvent.change(screen.getByLabelText("Who can see this"), { target: { value: "public" } });
+    // Everyone, unless the author picks Friends.
+    expect((screen.getByLabelText("Who can see this") as HTMLSelectElement).value).toBe("public");
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: "new" })));
@@ -442,7 +497,8 @@ describe("CreatePostDialog", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/Only photos/);
   });
 
-  it("uploads photos to their signed URLs, then shares the post", async () => {
+  /** Photos uploaded to storage: address and file. */
+  function watchUploads() {
     const sent: { url: string; body: FormData }[] = [];
 
     class FakeXhr {
@@ -463,7 +519,36 @@ describe("CreatePostDialog", () => {
     }
     vi.stubGlobal("XMLHttpRequest", FakeXhr);
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+    return sent;
+  }
 
+  it("makes a big camera photo smaller before uploading it", async () => {
+    const sent = watchUploads();
+    small.photo = new File(["small"], "camera.jpg", { type: "image/jpeg" });
+    const fetchMock = mockApi({
+      "/api/posts/uploads": () => ({ uploads: [{ path: "me/a.jpg", signedUrl: "https://storage.test/up/a", kind: "image" }] }),
+      "/api/posts": () => post({ id: "new", isMine: true, author: me }),
+    });
+    const onCreated = vi.fn();
+    render(<CreatePostDialog open me={me} onClose={vi.fn()} onCreated={onCreated} />);
+
+    const camera = new File(["camera"], "camera.jpg", { type: "image/jpeg" });
+    Object.defineProperty(camera, "size", { value: 14 * 1024 * 1024 });
+    fireEvent.change(screen.getByLabelText("Photos or videos"), { target: { files: [camera] } });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    });
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+
+    const asked = fetchMock.mock.calls.find(([url]) => url === "/api/posts/uploads")!;
+    expect(JSON.parse(String(asked[1]?.body)).files).toEqual([{ type: "image/jpeg", size: small.photo.size }]);
+    expect((sent[0].body.get("") as File).size).toBe(small.photo.size);
+  });
+
+  it("uploads photos to their signed URLs, then shares the post", async () => {
+    const sent = watchUploads();
     const fetchMock = mockApi({
       "/api/posts/uploads": () => ({ uploads: [{ path: "me/a.png", signedUrl: "https://storage.test/up/a", kind: "image" }] }),
       "/api/posts": () => post({ id: "new", isMine: true, author: me }),

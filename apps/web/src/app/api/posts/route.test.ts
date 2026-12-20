@@ -188,7 +188,7 @@ describe("GET /api/posts", () => {
     expect((await GET(new Request("http://localhost/api/posts"))).status).toBe(401);
   });
 
-  it("home feed: me and my friends, newest first", async () => {
+  it("home feed: public posts from anyone, mine and my friends'", async () => {
     const fake = useDatabase({ post: {} });
     const response = await GET(new Request("http://localhost/api/posts"));
     const body = await response.json();
@@ -198,7 +198,7 @@ describe("GET /api/posts", () => {
     expect(body.data.nextCursor).toBeNull();
 
     const query = fake.calls.find((call) => call.table === "posts")!;
-    expect(filterValue(query, "in", "user_id")).toEqual([ME, FRIEND]);
+    expect(filterValue(query, "or", "")).toBe(`visibility.eq.public,user_id.in.(${ME},${FRIEND})`);
   });
 
   it("a stranger's posts: public only", async () => {
@@ -218,14 +218,13 @@ describe("GET /api/posts", () => {
     expect(fake.calls.some((call) => call.table === "posts")).toBe(false);
   });
 
-  it("home feed: public posts of people I follow too", async () => {
-    const fake = useDatabase({ following: [STRANGER] });
+  it("home feed: without friends too, but nobody blocked", async () => {
+    const fake = useDatabase({ friends: [], blocked: [STRANGER] });
     await GET(new Request("http://localhost/api/posts"));
 
     const query = fake.calls.find((call) => call.table === "posts")!;
-    expect(filterValue(query, "or", "")).toBe(
-      `user_id.in.(${ME},${FRIEND}),and(user_id.in.(${STRANGER}),visibility.eq.public)`,
-    );
+    expect(filterValue(query, "or", "")).toBe(`visibility.eq.public,user_id.in.(${ME})`);
+    expect(filterValue(query, "not:in", "user_id")).toBe(`(${STRANGER})`);
   });
 
   it("reels: public or friends' reels, nobody blocked", async () => {

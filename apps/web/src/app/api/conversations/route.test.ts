@@ -149,6 +149,39 @@ describe("GET /api/conversations", () => {
     expect(filterValue(conversationsQuery, "in", "id")).toEqual(["conversation-direct"]);
   });
 
+  it("doesn't load the profiles of everybody in my groups", async () => {
+    const SOK = "33333333-3333-4333-8333-333333333333";
+    const group = { ...directConversation, id: "conversation-group", name: "Team", fallback: "T", kind: "group" };
+    const fake = useDatabase((query) => {
+      if (query.table === "conversation_members" && filterValue(query, "eq", "user_id") === ME) {
+        return { data: [{ conversation_id: "conversation-direct" }, { conversation_id: "conversation-group" }], error: null };
+      }
+
+      if (query.table === "conversation_members") {
+        return {
+          data: [
+            { conversation_id: "conversation-direct", user_id: DARA },
+            { conversation_id: "conversation-group", user_id: DARA },
+            { conversation_id: "conversation-group", user_id: SOK },
+          ],
+          error: null,
+        };
+      }
+
+      if (query.table === "conversations") return { data: [directConversation, group], error: null };
+      if (query.table === "profiles") return { data: [daraProfile], error: null };
+      return { data: null, error: { message: "unexpected query" } };
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const { data } = await (await GET()).json();
+    expect(data.map((item: { name: string; memberCount: number }) => [item.name, item.memberCount])).toEqual([["Dara", 2], ["Team", 3]]);
+
+    const profiles = fake.calls.find((call) => call.table === "profiles")!;
+    expect(filterValue(profiles, "in", "id")).toEqual([DARA]);
+    vi.restoreAllMocks();
+  });
+
   it("returns 500 when the database fails", async () => {
     useDatabase(() => ({ data: null, error: { message: "boom" } }));
 

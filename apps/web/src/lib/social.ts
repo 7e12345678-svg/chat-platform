@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import { cached } from "@/lib/cache";
 import { getAudience } from "@/lib/posts";
 import { MAX_BIO_LENGTH, type FeedPerson, type HashtagResult, type SocialProfile } from "@/lib/posts-shared";
 import { isUuid, mapProfileRow, PROFILE_SELECT, type Profile, type ProfileRow } from "@/lib/profiles/profile";
@@ -156,33 +157,62 @@ export async function toFeedPeople(
   }));
 }
 
+/** Counting every public post for the most used hashtags: once per 5 minutes. */
+const POPULAR_TAGS_SECONDS = 5 * 60;
+
 /** Hashtags of public posts starting with `prefix` (empty: most used). */
 export async function searchHashtags(
   supabase: SupabaseClient,
   prefix: string,
   limit = 10,
 ): Promise<HashtagResult[]> {
-  const { data, error } = await supabase.rpc("search_hashtags", { p_prefix: prefix, p_limit: limit });
+  const load = async (): Promise<HashtagResult[]> => {
+    const { data, error } = await supabase.rpc("search_hashtags", { p_prefix: prefix, p_limit: limit });
 
-  if (error) {
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    return ((data ?? []) as { tag: string; post_count: number | string }[]).map((row) => ({
+      tag: row.tag,
+      postCount: Number(row.post_count),
+    }));
+  };
+
+  return (prefix ? load() : cached(`popular-tags:${limit}`, POPULAR_TAGS_SECONDS, load)).catch((error) => {
     console.error("Failed to search hashtags:", error);
     return [];
-  }
-
-  return ((data ?? []) as { tag: string; post_count: number | string }[]).map((row) => ({
-    tag: row.tag,
-    postCount: Number(row.post_count),
-  }));
+  });
 }
 
 /**
  * People you may know: friends of your friends (most friends in
- * common first), then people who follow you. Never yourself, your
- * friends, people you already follow or anyone blocked.
+ * common first), then people who follow you, then recently active
+ * people, so a new account gets suggestions too. Never yourself,
+ * your friends, people you already follow, anyone blocked or
+ * anyone with a friend request waiting between you.
  */
 export async function loadSuggestions(supabase: SupabaseClient, viewerId: string): Promise<FeedPerson[]> {
-  const audience = await getAudience(supabase, viewerId);
+  const [audience, pending] = await Promise.all([
+    getAudience(supabase, viewerId),
+    supabase
+      .from("friend_requests")
+      .select("requester_id, addressee_id")
+      .eq("status", "pending")
+      .or(`requester_id.eq.${viewerId},addressee_id.eq.${viewerId}`),
+  ]);
+
+  if (pending.error) {
+    console.error("Failed to load pending friend requests:", pending.error);
+  }
+
   const skip = new Set([viewerId, ...audience.friendIds, ...audience.followingIds, ...audience.blocked]);
+
+  for (const row of (pending.data ?? []) as { requester_id: string; addressee_id: string }[]) {
+    skip.add(row.requester_id);
+    skip.add(row.addressee_id);
+  }
+
   const mutual = new Map<string, number>();
 
   if (audience.friendIds.length > 0) {
@@ -226,6 +256,28 @@ export async function loadSuggestions(supabase: SupabaseClient, viewerId: string
     for (const row of (data ?? []) as { follower_id: string }[]) {
       if (!skip.has(row.follower_id) && !ranked.includes(row.follower_id)) {
         ranked.push(row.follower_id);
+      }
+    }
+  }
+
+  if (ranked.length < MAX_SUGGESTIONS) {
+    // Has opened the app at least once, so no abandoned sign-ups.
+    // Enough rows to fill the list after dropping skipped people.
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("id")
+      .not("last_seen_at", "is", null)
+      .is("banned_at", null)
+      .order("last_seen_at", { ascending: false })
+      .limit(Math.min(MAX_SUGGESTIONS + skip.size + ranked.length, 500));
+
+    if (error) {
+      console.error("Failed to load active people:", error);
+    }
+
+    for (const row of (data ?? []) as { id: string }[]) {
+      if (!skip.has(row.id) && !ranked.includes(row.id)) {
+        ranked.push(row.id);
       }
     }
   }

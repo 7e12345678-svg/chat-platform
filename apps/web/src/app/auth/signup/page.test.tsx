@@ -19,6 +19,9 @@ import userEvent from "@testing-library/user-event";
 
 import SignupPage from "./page";
 
+// Has its own tests; here its provider check would use up the mocked fetch.
+vi.mock("@/components/auth/SocialLogin", () => ({ SocialLogin: () => <div data-testid="social-login" /> }));
+
 afterEach(() => {
   cleanup();
 });
@@ -460,17 +463,8 @@ it("renders premium signup options", () => {
     }),
   ).toBeTruthy();
 
-  expect(
-    screen.getByRole("button", {
-      name: /continue with google/i,
-    }),
-  ).toBeTruthy();
-
-  expect(
-    screen.getByRole("button", {
-      name: /continue with apple/i,
-    }),
-  ).toBeTruthy();
+  // Google, Apple and phone buttons: see SocialLogin.test.tsx.
+  expect(screen.getByTestId("social-login")).toBeTruthy();
 
   expect(screen.getByRole("link", { name: /sign in/i })).toBeTruthy();
 });

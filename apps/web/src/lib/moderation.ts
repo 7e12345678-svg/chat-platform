@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import { REPORT_REASONS, type AdminReport, type ReportReason, type ReportStatus } from "@/lib/moderation-shared";
 import { isUuid } from "@/lib/profiles/profile";
 
 /* ============================================================
@@ -11,17 +12,7 @@ import { isUuid } from "@/lib/profiles/profile";
  * /admin and can delete messages and posts or ban accounts.
  * ============================================================ */
 
-export const REPORT_REASONS = [
-  { id: "spam", label: "Spam or scam" },
-  { id: "harassment", label: "Harassment or bullying" },
-  { id: "hate", label: "Hate speech" },
-  { id: "violence", label: "Violence or threats" },
-  { id: "sexual", label: "Sexual content" },
-  { id: "self_harm", label: "Self-harm" },
-  { id: "other", label: "Something else" },
-] as const;
-
-export type ReportReason = (typeof REPORT_REASONS)[number]["id"];
+export * from "@/lib/moderation-shared";
 
 export const ReportInputSchema = z
   .object({
@@ -43,32 +34,8 @@ export const ReportInputSchema = z
 
 export type ReportInput = z.infer<typeof ReportInputSchema>;
 
-export type ReportStatus = "open" | "resolved" | "dismissed";
-
-export interface AdminReport {
-  id: string;
-  reason: ReportReason;
-  details: string | null;
-  status: ReportStatus;
-  resolution: string | null;
-  createdAt: string;
-  resolvedAt: string | null;
-  messageId: string | null;
-  conversationId: string | null;
-  messageSnapshot: string | null;
-  /** Current state of the message (null if gone). */
-  messageDeleted: boolean | null;
-  postId: string | null;
-  /** The post is gone (null when the report has no post). */
-  postDeleted: boolean | null;
-  reporter: { id: string; name: string } | null;
-  target: { id: string; name: string; username: string; bannedAt: string | null } | null;
-}
-
 /** Ban for ~100 years (Supabase Auth ban_duration). */
 export const BAN_DURATION = "876000h";
-
-export type AdminAction = "dismiss" | "resolve" | "delete_message" | "delete_post" | "ban" | "unban";
 
 export const AdminActionSchema = z.object({
   action: z.enum(["dismiss", "resolve", "delete_message", "delete_post", "ban", "unban"]),

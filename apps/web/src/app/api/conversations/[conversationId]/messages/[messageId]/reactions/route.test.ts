@@ -266,6 +266,34 @@ describe(
       },
     );
 
+    it("keeps the emoji used first in front, as in the whole chat", async () => {
+      requireUserMock.mockResolvedValue({ id: "user-1" });
+
+      const supabase = createSupabaseMock();
+      createSupabaseAdminClientMock.mockReturnValue({ from: supabase.fromMock });
+      supabase.messageMaybeSingleMock.mockResolvedValue({
+        data: { id: messageId, conversation_id: "conversation-1" },
+        error: null,
+      });
+      supabase.membershipMaybeSingleMock.mockResolvedValue({
+        data: { conversation_id: "conversation-1" },
+        error: null,
+      });
+      supabase.reactionOrderMock.mockResolvedValue({
+        data: [
+          { message_id: messageId, user_id: "user-2", emoji: "🔥" },
+          { message_id: messageId, user_id: "user-1", emoji: "👍" },
+        ],
+        error: null,
+      });
+
+      const response = await GET(new Request("http://localhost/api/test"), makeParams());
+      expect((await response.json()).data).toEqual([
+        { emoji: "🔥", count: 1, reacted: false },
+        { emoji: "👍", count: 1, reacted: true },
+      ]);
+    });
+
     it(
       "rejects unsupported reaction",
       async () => {

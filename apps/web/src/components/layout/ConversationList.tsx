@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, Bell, BellOff, Check, ChevronRight, FolderInput, Menu, Newspaper, Pencil, Pin, Search, SearchX, SquarePen, Star, X } from "lucide-react";
+import { Archive, Bell, BellOff, Check, ChevronRight, CloudOff, FolderInput, Menu, Newspaper, Pencil, Pin, Search, SearchX, SquarePen, Star, X } from "lucide-react";
 
+import { ChatRowsOutline } from "@/components/layout/ChatRowsOutline";
 import { Avatar } from "@/components/ui/Avatar";
 import { usePullToRefresh } from "@/components/ui/usePullToRefresh";
 import { t } from "@/lib/i18n";
@@ -12,7 +13,7 @@ import {
   type ChatFolder,
   type ChatSettings,
   type SettingsPatch,
-} from "@/lib/chat/organize";
+} from "@/lib/chat/organize-shared";
 
 /* ============================================================
  * TYPES
@@ -53,6 +54,8 @@ export interface ConversationListProps {
   lastMessageTimeByConversation: Record<string, string>;
   conversations: Conversation[];
   isLoading?: boolean;
+  /** The chats couldn't be loaded: say so, and offer this. */
+  onRetry?: () => void;
   /**
    * Last activity per conversation in ms (newest message,
    * including ones received after the list was loaded).
@@ -74,6 +77,8 @@ export interface ConversationListProps {
   onOpenFeed?: () => void;
   /** Phones: open the menu (settings, logout, friends…). */
   onOpenMenu?: () => void;
+  /** No chats yet: open friend suggestions. */
+  onFindFriends?: () => void;
   /** Pull down on the list (touch) to reload. */
   onRefresh?: () => Promise<unknown>;
 }
@@ -237,6 +242,7 @@ function ChatMenu({
 export function ConversationList({
   conversations,
   isLoading = false,
+  onRetry,
   selectedConversationId,
   onSelectConversation,
   unreadCounts,
@@ -254,6 +260,7 @@ export function ConversationList({
   onOpenStarred,
   onOpenFeed,
   onOpenMenu,
+  onFindFriends,
   onRefresh,
 }: ConversationListProps) {
   const [attachPull, pullIndicator] = usePullToRefresh<HTMLDivElement>(onRefresh);
@@ -500,8 +507,22 @@ export function ConversationList({
       <div ref={attachPull} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-2">
         {pullIndicator}
         {isLoading ? (
-          <div className="px-3 py-8 text-center">
-            <p className="text-sm text-(--text-muted)">{t("Loading conversations...")}</p>
+          <div role="status">
+            <span className="sr-only">{t("Loading conversations...")}</span>
+            <ChatRowsOutline />
+          </div>
+        ) : onRetry ? (
+          <div role="alert" className="px-3 py-8 text-center">
+            <CloudOff aria-hidden="true" size={32} className="mx-auto text-(--text-muted)" />
+            <p className="mt-2 text-sm font-medium text-(--text-primary)">{t("Couldn't load your chats")}</p>
+            <p className="mt-1 text-xs text-(--text-muted)">{t("Check your connection and try again.")}</p>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-4 rounded-lg bg-(--primary) px-4 py-2 text-sm font-medium text-white hover:brightness-110"
+            >
+              {t("Try again")}
+            </button>
           </div>
         ) : visibleConversations.length === 0 ? (
           <div className="px-3 py-8 text-center">
@@ -524,6 +545,16 @@ export function ConversationList({
                     ? t("You're all caught up.")
                     : t("Use a chat's ⋯ menu to add it here.")}
             </p>
+
+            {onFindFriends && !searchQuery.trim() && activeTab === "all" && (
+              <button
+                type="button"
+                onClick={onFindFriends}
+                className="mt-4 rounded-lg bg-(--primary) px-4 py-2 text-sm font-medium text-white hover:brightness-110"
+              >
+                {t("Find friends")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-1">

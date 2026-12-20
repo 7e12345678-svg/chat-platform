@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth/requireUser";
+import { summarizeReactions } from "@/lib/chat/reactions-shared";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
 /**
@@ -288,36 +289,9 @@ export async function GET(
    * ----------------------------------------------------------
    */
 
-  const summary =
-    ALLOWED_REACTIONS.map(
-      (emoji) => {
-        const emojiReactions =
-          reactions.filter(
-            (reaction) =>
-              reaction.emoji ===
-              emoji,
-          );
-
-        return {
-          emoji,
-          count:
-            emojiReactions.length,
-          reacted:
-            emojiReactions.some(
-              (reaction) =>
-                reaction.user_id ===
-                user.id,
-            ),
-        };
-      },
-    ).filter(
-      (reaction) =>
-        reaction.count > 0,
-    );
-
   return NextResponse.json({
     success: true,
-    data: summary,
+    data: summarizeReactions(reactions, user.id)[messageId] ?? [],
   });
 }
 

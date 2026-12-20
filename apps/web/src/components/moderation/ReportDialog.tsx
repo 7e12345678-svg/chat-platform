@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Flag } from "lucide-react";
 
 import { t } from "@/lib/i18n";
-import { REPORT_REASONS, type ReportReason } from "@/lib/moderation";
+import { REPORT_REASONS, type ReportReason } from "@/lib/moderation-shared";
 
 export interface ReportTarget {
   messageId?: string;

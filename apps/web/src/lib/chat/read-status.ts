@@ -27,6 +27,29 @@ export function markMessageAsRead(
 }
 
 // ----------------------------------------------------------
+// Mark several messages of a chat as read
+//
+// Gives the same list back when nothing changes, so the chat
+// isn't drawn again for nothing.
+// ----------------------------------------------------------
+export function markMessagesAsRead<T extends MessageWithStatus>(
+  messages: T[],
+  messageIds: string[],
+): T[] {
+  const ids = new Set(messageIds);
+  const becomesRead = (message: T) =>
+    ids.has(message.id) && !isMessageRead(message);
+
+  return messages.some(becomesRead)
+    ? messages.map((message) =>
+        becomesRead(message)
+          ? { ...message, status: "read" as const }
+          : message,
+      )
+    : messages;
+}
+
+// ----------------------------------------------------------
 // Check whether a message has been read
 // ----------------------------------------------------------
 export function isMessageRead(

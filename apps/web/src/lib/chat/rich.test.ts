@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { isAllowedGifUrl, isAllowedSticker, PollInputSchema } from "./rich";
+import { isAllowedGifUrl, isAllowedSticker } from "./rich";
+import { PollInputSchema } from "./rich-schemas";
 
 describe("isAllowedSticker", () => {
   it("accepts only stickers from the built-in packs", () => {

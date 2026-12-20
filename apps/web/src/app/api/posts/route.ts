@@ -34,7 +34,7 @@ function jsonError(message: string, status: number) {
  * ============================================================
  *
  * data: { posts: ApiPost[], nextCursor }
- *   feed=home (default)  me, friends, public posts of people I follow
+ *   feed=home (default)  public posts from anyone, mine, my friends'
  *   feed=reels           reels I may see
  *   feed=explore&tag=    posts I may see, optionally with #tag
  *   feed=saved           posts I saved

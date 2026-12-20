@@ -1,8 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+/** What Realtime says about reactions: the message, or nothing when one was taken back. */
+const realtime = vi.hoisted(() => ({ reaction: (() => undefined) as (messageId?: string) => void }));
+
 vi.mock("@/lib/chat/realtime", () => ({
-  subscribeToReactions: () => ({ unsubscribe: vi.fn() }),
+  subscribeToReactions: (onReaction: (messageId?: string) => void) => {
+    realtime.reaction = onReaction;
+    return { unsubscribe: vi.fn() };
+  },
 }));
 
 import { ChatArea, type Message } from "../ChatArea";
@@ -215,5 +221,94 @@ describe("ChatArea: message menu", () => {
     fireEvent.pointerDown(reply);
     expect(screen.getByRole("button", { name: /Reply/ })).toBeTruthy();
     spy.mockRestore();
+  });
+});
+
+describe("ChatArea: reactions", () => {
+  const CHAT = "GET /api/conversations/c1/reactions";
+  const ofMessage = (method: string, id = "m1") => `${method} /api/conversations/c1/messages/${id}/reactions`;
+
+  const requests = () =>
+    vi.mocked(fetch).mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${String(url)}`);
+  const json = (data: unknown) => new Response(JSON.stringify({ success: true, data }), { status: 200 });
+  const answer = (replies: Record<string, () => Response | Promise<Response>>) =>
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      (replies[`${init?.method ?? "GET"} ${String(url)}`] ?? (() => json({})))(),
+    );
+  const never = () => new Promise<Response>(() => undefined);
+
+  const react = (emoji: string) => {
+    fireEvent.click(screen.getAllByRole("button", { name: "Message options" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "React" }));
+    fireEvent.click(screen.getByRole("button", { name: `React ${emoji}` }));
+  };
+  const reaction = (emoji: string) => screen.queryByRole("button", { name: `Reaction ${emoji}` });
+
+  it("loads them once when the chat opens, not with every new message", async () => {
+    const { rerender } = render(<ChatArea {...baseProps} messages={[message({})]} />);
+    await waitFor(() => expect(requests()).toContain(CHAT));
+
+    rerender(<ChatArea {...baseProps} messages={[message({}), message({ id: "m2", text: "new" })]} />);
+    await act(async () => undefined);
+    expect(requests().filter((request) => request === CHAT)).toHaveLength(1);
+  });
+
+  it("loads them again after a pause: some may have been missed", async () => {
+    const { rerender } = render(<ChatArea {...baseProps} pauses={0} messages={[message({})]} />);
+    rerender(<ChatArea {...baseProps} pauses={1} messages={[message({})]} />);
+    await waitFor(() => expect(requests().filter((request) => request === CHAT)).toHaveLength(2));
+  });
+
+  it("shows my reaction at once, before the server has answered", () => {
+    answer({ [ofMessage("POST")]: never });
+    render(<ChatArea {...baseProps} messages={[message({})]} />);
+
+    react("❤️");
+    expect(reaction("❤️")?.textContent).toBe("❤️1");
+  });
+
+  it("takes my reaction back when it can't be saved", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const onError = vi.fn();
+    const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+    answer({ [ofMessage("POST")]: offline, [ofMessage("GET")]: offline });
+    render(<ChatArea {...baseProps} onError={onError} messages={[message({})]} />);
+
+    react("❤️");
+    await waitFor(() => expect(reaction("❤️")).toBeNull());
+    expect(onError).toHaveBeenCalledWith("Could not send the reaction");
+    error.mockRestore();
+  });
+
+  it("sends quick taps in order", async () => {
+    let saved: (response: Response) => void = () => undefined;
+    answer({ [ofMessage("POST")]: () => new Promise<Response>((resolve) => (saved = resolve)) });
+    render(<ChatArea {...baseProps} messages={[message({})]} />);
+
+    react("❤️");
+    await waitFor(() => expect(requests()).toContain(ofMessage("POST")));
+    fireEvent.click(reaction("❤️")!);
+    expect(reaction("❤️")).toBeNull();
+    expect(requests()).not.toContain(ofMessage("DELETE"));
+
+    await act(async () => saved(json({})));
+    await waitFor(() => expect(requests()).toContain(ofMessage("DELETE")));
+  });
+
+  it("asks only about the message somebody reacted to", async () => {
+    answer({ [ofMessage("GET", "m2")]: () => json([{ emoji: "🔥", count: 1, reacted: false }]) });
+    render(<ChatArea {...baseProps} messages={[message({}), message({ id: "m2", text: "second" })]} />);
+    await waitFor(() => expect(requests()).toContain(CHAT));
+    vi.mocked(fetch).mockClear();
+
+    act(() => realtime.reaction("in-another-chat"));
+    act(() => realtime.reaction("m2"));
+    await waitFor(() => expect(reaction("🔥")).toBeTruthy());
+    expect(requests()).toEqual([ofMessage("GET", "m2")]);
+
+    // Taken back: Realtime doesn't say by whom or where.
+    act(() => realtime.reaction(undefined));
+    await waitFor(() => expect(reaction("🔥")).toBeNull());
+    expect(requests()).toEqual([ofMessage("GET", "m2"), CHAT]);
   });
 });

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { NewPasswordSchema, verifyPassword } from "@/lib/account";
+import { hasPassword, NewPasswordSchema, verifyPassword } from "@/lib/account";
 import { requireUser } from "@/lib/auth/requireUser";
 import { rateLimitResponse } from "@/lib/rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
@@ -28,6 +28,10 @@ export async function POST(request: Request) {
 
   if (limited) {
     return limited;
+  }
+
+  if (!hasPassword(user)) {
+    return jsonError("Your account signs in with Google, Apple or a phone number, so it has no password.", 400);
   }
 
   const body = await request.json().catch(() => null);

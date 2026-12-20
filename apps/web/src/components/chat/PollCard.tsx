@@ -101,7 +101,7 @@ export function PollCard({
                       "absolute inset-y-0 left-0 transition-all",
                       isMine ? "bg-white/20" : "bg-(--primary)/15",
                     ].join(" ")}
-                    style={{ width: `${percent}%` }}
+                    style={{ inlineSize: `${percent}%` }}
                   />
                 )}
                 <span className="relative flex items-center gap-2">

@@ -11,17 +11,30 @@ import { ConversationList } from "@/components/layout/ConversationList";
 import { RightPanel } from "@/components/layout/RightPanel";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { MobileMenu } from "@/components/layout/MobileMenu";
-import {
-  NewConversationDialog,
-  type ConversationDialogMode,
-} from "@/components/chat/NewConversationDialog";
-import { ProfileSettingsDialog } from "@/components/profile/ProfileSettingsDialog";
-import { StatusDialog } from "@/components/profile/StatusDialog";
-import { FoldersDialog } from "@/components/organize/FoldersDialog";
-import { MessageListDialog } from "@/components/organize/MessageListDialog";
-import { ReportDialog, type ReportTarget } from "@/components/moderation/ReportDialog";
-import { FeedView, type FeedRoute } from "@/components/feed/FeedView";
 import { MobileTabBar, type MobileTab } from "@/components/layout/MobileTabBar";
+import { useIsDesktop } from "@/components/ui/useIsDesktop";
+import type { ConversationDialogMode } from "@/components/chat/NewConversationDialog";
+import type { ReportTarget } from "@/components/moderation/ReportDialog";
+import type { FeedRoute } from "@/components/feed/FeedView";
+import {
+  CallOverlay,
+  CreateStoryDialog,
+  FeedView,
+  FoldersDialog,
+  ForwardDialog,
+  FriendsDialog,
+  GroupCallOverlay,
+  ImageViewer,
+  MessageListDialog,
+  NewConversationDialog,
+  NotificationsDialog,
+  PerformanceReporter,
+  preloadParts,
+  ProfileSettingsDialog,
+  ReportDialog,
+  StatusDialog,
+  StoryViewer,
+} from "./parts";
 import { postLink, type ApiActivity, type ApiPost } from "@/lib/posts-shared";
 import {
   EMPTY_SETTINGS,
@@ -29,18 +42,12 @@ import {
   type ChatFolder,
   type ChatSettings,
   type SettingsPatch,
-} from "@/lib/chat/organize";
+} from "@/lib/chat/organize-shared";
 import { t, tn } from "@/lib/i18n";
 import { watchSystemTheme } from "@/lib/theme";
-import {
-  CreateStoryDialog,
-  type CreateStoryDialogProps,
-} from "@/components/stories/CreateStoryDialog";
+import type { CreateStoryDialogProps } from "@/components/stories/CreateStoryDialog";
 import { StoriesBar } from "@/components/stories/StoriesBar";
-import {
-  StoryViewer,
-  type StoryViewerEntry,
-} from "@/components/stories/StoryViewer";
+import type { StoryViewerEntry } from "@/components/stories/StoryViewer";
 import type { StoryFeed, StoryGroup } from "@/lib/stories";
 import type {
   FriendAction,
@@ -60,20 +67,13 @@ import {
   subscribeToMembershipChanges,
   subscribeToMessages,
 } from "@/lib/chat/realtime";
-import {
-  FriendsDialog,
-  type FriendsTab,
-} from "@/components/friends/FriendsDialog";
-import { NotificationsDialog } from "@/components/notifications/NotificationsDialog";
+import type { FriendsTab } from "@/components/friends/FriendsDialog";
 import {
   friendActions,
   getRelationship,
 } from "@/lib/friends/friend-actions";
 import type { FriendsOverview } from "@/lib/friends/friends";
-import { CallOverlay } from "@/components/calls/CallOverlay";
-import { GroupCallOverlay } from "@/components/calls/GroupCallOverlay";
-import { ForwardDialog } from "@/components/chat/ForwardDialog";
-import { ImageViewer, type ViewerImage } from "@/components/chat/ImageViewer";
+import type { ViewerImage } from "@/components/chat/ImageViewer";
 import type { ConversationMedia } from "@/components/layout/RightPanel";
 import { subscribeToMemberReads } from "@/lib/chat/realtime";
 import { useCall } from "@/lib/calls/useCall";
@@ -83,6 +83,7 @@ import {
 } from "@/lib/chat/typing";
 
 import {
+  addNewestPage,
   describeMessageForPreview,
   isPendingMessage,
   isSharedPostText,
@@ -98,6 +99,7 @@ import { apiRequest, uploadToSignedUrl } from "@/lib/posts-client";
 import { clearOfflineData, useOnlineStatus } from "@/lib/offline";
 import { registerServiceWorker, syncPushSubscription } from "@/lib/push-client";
 import { isImageType, validateAttachment } from "@/lib/chat/attachments";
+import { shrinkPhoto } from "@/lib/shrink-photo";
 import {
   formatDocumentTitle,
   playNotificationSound,
@@ -106,6 +108,7 @@ import {
 
 import {
   getUnreadIncomingMessageIds,
+  markMessagesAsRead,
 } from "@/lib/chat/read-status";
 
 import {
@@ -201,9 +204,15 @@ class AuthRequiredError extends Error {}
  */
 class ApiRequestError extends Error {}
 
+/** With fewer friends than this, the home feed suggests people. */
+const SUGGEST_FRIENDS_BELOW = 5;
+
 /** Newest chats whose messages load in the background. */
 const PREFETCH_CHATS = 5;
 const PREFETCH_DELAY_MS = 1500;
+
+/** Out of sight for this long, Realtime may have lost its connection. */
+const LONG_PAUSE_MS = 30_000;
 
 /**
  * Throw from inside try/catch in the component: a call instead
@@ -402,10 +411,21 @@ export default function ChatApp() {
     setShowMobileChat,
   ] = useState(false);
 
+  // Phones show the list or the chat, never both.
+  const isDesktop = useIsDesktop();
+
   /** Main page: chats, or the photo/video feed. */
   const [activeView, setActiveView] = useState<"messages" | "feed">(() =>
     takeRequestedFeedRoute() ? "feed" : "messages",
   );
+
+  // A chat behind the feed or the phone's list isn't being read.
+  const isChatOnScreen = activeView === "messages" && (isDesktop || showMobileChat);
+  const isChatOnScreenRef = useRef(isChatOnScreen);
+
+  useEffect(() => {
+    isChatOnScreenRef.current = isChatOnScreen;
+  }, [isChatOnScreen]);
   /** Feed page to open; `key` remounts the feed for a new target. */
   const [feedTarget, setFeedTarget] = useState<{ route: FeedRoute; key: number }>(() => ({
     route: takeRequestedFeedRoute() ?? { kind: "home" },
@@ -418,16 +438,27 @@ export default function ChatApp() {
   // Only calls state setters, so the first copy never goes stale.
   const openFeedRouteRef = useRef(openFeedRoute);
 
+  // The chat list is loading (true until it is on screen).
+  const [isLoadingConversations, setIsLoadingConversations] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  /** "Try again" starts the first load once more. */
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
   /* Feed notifications (reactions, comments, follows…). */
   const [activity, setActivity] = useState<ApiActivity[]>([]);
   const [activityUnread, setActivityUnread] = useState(0);
   const online = useOnlineStatus();
   const reloadActivityRef = useRef<() => void>(() => {});
 
+  // After the chat list, then every minute while the tab is visible.
   useEffect(() => {
+    if (isLoadingConversations) return;
+
     let cancelled = false;
 
     const load = () => {
+      if (document.hidden) return;
+
       fetch("/api/activity", { cache: "no-store" })
         .then((response) => (response.ok ? response.json() : null))
         .then((data: { items?: ApiActivity[]; unreadCount?: number } | null) => {
@@ -441,12 +472,17 @@ export default function ChatApp() {
     load();
     reloadActivityRef.current = load;
     const timer = window.setInterval(load, 60_000);
+    document.addEventListener("visibilitychange", load);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
     };
-  }, []);
+  }, [isLoadingConversations]);
+
+  // Everything else the app may need, while nothing else is going on.
+  useEffect(() => (isLoadingConversations ? undefined : preloadParts()), [isLoadingConversations]);
 
   const openNotifications = () => {
     setIsNotificationsOpen(true);
@@ -625,17 +661,15 @@ if (needsHydration(rawMessage)) {
   });
 }
 
-        /**
-         * Mark incoming message as delivered.
-         */
         const undeliveredMessageIds =
   getUndeliveredIncomingMessageIds([
     message,
   ]);
 
-// Open chat but the tab is in the background: count it as
-// unread and notify. It is marked read when the tab is shown.
-if (undeliveredMessageIds.length > 0 && document.hidden) {
+// Open chat, but the tab is in the background or the feed covers
+// it: count it as unread and notify. It is marked read when the
+// chat is shown again.
+if (undeliveredMessageIds.length > 0 && (document.hidden || !isChatOnScreenRef.current)) {
   setUnreadCounts((currentCounts) => ({
     ...currentCounts,
     [conversationId]: (currentCounts[conversationId] ?? 0) + 1,
@@ -648,9 +682,8 @@ if (undeliveredMessageIds.length > 0 && document.hidden) {
   }
 
   notifyIncomingRef.current(conversationId, message, mentionedMe);
-}
 
-if (undeliveredMessageIds.length > 0) {
+  // (On screen, it is marked as read right away instead.)
   void markMessagesAsDelivered(
     conversationId,
     undeliveredMessageIds,
@@ -709,11 +742,6 @@ if (undeliveredMessageIds.length > 0) {
     conversations,
     setConversations,
   ] = useState<Conversation[]>([]);
-
-  const [
-    isLoadingConversations,
-    setIsLoadingConversations,
-  ] = useState(true);
 
   /* ==========================================================
    * USER PRESENCE
@@ -876,6 +904,9 @@ const currentUserIdRef = useRef<string | null>(null);
    * Refs keep the latest values without resubscribing.
    * ========================================================== */
 
+  // Kept current further below, see CATCH UP.
+  const catchUpRef = useRef<() => void>(() => undefined);
+
   const selectedConversationIdRef = useRef<ConversationId>("");
   const knownConversationIdsRef = useRef<Set<ConversationId>>(
     new Set(),
@@ -982,7 +1013,7 @@ const currentUserIdRef = useRef<string | null>(null);
               );
             });
         }
-      });
+      }, () => catchUpRef.current());
 
       if (cancelled) {
         channel.unsubscribe();
@@ -995,14 +1026,26 @@ const currentUserIdRef = useRef<string | null>(null);
     };
   }, []);
 
+  const messagesByConversationRef = useRef(messagesByConversation);
+  const historyRef = useRef(historyByConversation);
+
+  useEffect(() => {
+    messagesByConversationRef.current = messagesByConversation;
+    historyRef.current = historyByConversation;
+  });
+
   /* ==========================================================
    * LOAD MESSAGES
    *
    * GET /api/conversations/:conversationId/messages
+   *
+   * The newest page. keepOlder: older pages stay when the two
+   * connect (nobody is thrown out of what they are reading).
    * ========================================================== */
 
   const loadMessages = async (
   conversationId: ConversationId,
+  { keepOlder }: { keepOlder?: boolean } = {},
 ): Promise<Message[] | null> => {
   return attempt(async () => {
     const response = await fetch(
@@ -1025,20 +1068,28 @@ const currentUserIdRef = useRef<string | null>(null);
     const apiMessages =
       result.data as Message[];
 
+    const addTo = (loaded: Message[] = []) =>
+      keepOlder ? addNewestPage(loaded, apiMessages) : null;
+    const keepsOlder = addTo(messagesByConversationRef.current[conversationId]) !== null;
+
     setMessagesByConversation(
       (currentMessages) => ({
         ...currentMessages,
-        // Keep my messages that are still sending / not sent.
-        [conversationId]: (currentMessages[conversationId] ?? [])
-          .filter(isPendingMessage)
-          .reduce(upsertMessage, apiMessages),
+        [conversationId]:
+          addTo(currentMessages[conversationId]) ??
+          // Keep my messages that are still sending / not sent.
+          (currentMessages[conversationId] ?? [])
+            .filter(isPendingMessage)
+            .reduce(upsertMessage, apiMessages),
       }),
     );
 
-    setHistoryByConversation((current) => ({
-      ...current,
-      [conversationId]: { hasMore: Boolean(result.hasMore), loading: false },
-    }));
+    if (!keepsOlder) {
+      setHistoryByConversation((current) => ({
+        ...current,
+        [conversationId]: { hasMore: Boolean(result.hasMore), loading: false },
+      }));
+    }
 
     if (Array.isArray(result.pinned)) {
       setPinnedByConversation((current) => ({
@@ -1071,14 +1122,6 @@ const currentUserIdRef = useRef<string | null>(null);
    * Loads the page before the oldest loaded message and puts
    * it in front. Resolves with true if anything was added.
    * ========================================================== */
-
-  const messagesByConversationRef = useRef(messagesByConversation);
-  const historyRef = useRef(historyByConversation);
-
-  useEffect(() => {
-    messagesByConversationRef.current = messagesByConversation;
-    historyRef.current = historyByConversation;
-  });
 
   /* ==========================================================
    * PWA: service worker + notification clicks
@@ -1206,14 +1249,16 @@ const currentUserIdRef = useRef<string | null>(null);
   /* ==========================================================
    * APPLY LOADED CONVERSATIONS
    *
-   * Store the list, pick the selected conversation, and load
-   * its initial messages.
+   * Show the list, pick the selected conversation, and load
+   * its initial messages. Phones start on the list: nothing is
+   * opened (or marked as read) until it is tapped.
    * ========================================================== */
 
   const applyLoadedConversations = async (
     apiConversations: Conversation[],
   ) => {
     setConversations(apiConversations);
+    setIsLoadingConversations(false);
 
     const selectedStillExists =
       apiConversations.some(
@@ -1232,7 +1277,9 @@ const currentUserIdRef = useRef<string | null>(null);
       ? requestedId
       : selectedStillExists
         ? selectedConversationId
-        : apiConversations[0]?.id;
+        : isDesktop
+          ? apiConversations[0]?.id
+          : undefined;
 
     if (requestedExists) {
       setShowMobileChat(true);
@@ -1300,6 +1347,10 @@ const currentUserIdRef = useRef<string | null>(null);
           "Failed to load conversations:",
           error,
         );
+
+        if (!cancelled) {
+          setLoadFailed(true);
+        }
       })
       .finally(() => {
         if (!cancelled) {
@@ -1310,7 +1361,13 @@ const currentUserIdRef = useRef<string | null>(null);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadAttempt]);
+
+  const retryLoading = () => {
+    setLoadFailed(false);
+    setIsLoadingConversations(true);
+    setLoadAttempt((attempts) => attempts + 1);
+  };
 
   /* ==========================================================
    * ONLINE USERS (app-wide presence)
@@ -1364,12 +1421,14 @@ const currentUserIdRef = useRef<string | null>(null);
    * LAST-SEEN HEARTBEAT
    *
    * Saves profiles.last_seen_at about once a minute while the
-   * app is open, and once more when the tab is closed, so
+   * app is on screen, and once more when the tab is closed, so
    * others can see "last seen 5 min ago".
    * ========================================================== */
 
   useEffect(() => {
     const sendHeartbeat = () => {
+      if (document.hidden) return;
+
       void fetch("/api/profile/heartbeat", { method: "POST" }).catch(
         () => undefined,
       );
@@ -1439,7 +1498,7 @@ const currentUserIdRef = useRef<string | null>(null);
   const myId = profile?.id;
 
   useEffect(() => {
-    if (!myId) return;
+    if (!myId || isLoadingConversations) return;
 
     let cancelled = false;
 
@@ -1474,7 +1533,7 @@ const currentUserIdRef = useRef<string | null>(null);
     return () => {
       cancelled = true;
     };
-  }, [myId]);
+  }, [myId, isLoadingConversations]);
 
   const reloadStoriesRef = useRef(reloadStories);
 
@@ -1486,10 +1545,10 @@ const currentUserIdRef = useRef<string | null>(null);
   useEffect(() => {
     void reloadStoriesRef.current();
 
-    const intervalId = setInterval(() => void reloadStoriesRef.current(), 60_000);
     const handleVisible = () => {
       if (!document.hidden) void reloadStoriesRef.current();
     };
+    const intervalId = setInterval(handleVisible, 60_000);
 
     document.addEventListener("visibilitychange", handleVisible);
 
@@ -1877,6 +1936,10 @@ const currentUserIdRef = useRef<string | null>(null);
       conversationId,
     );
     setActiveView("messages");
+    setIsTyping(false);
+    // Phones: open the chat at once. Its messages are already
+    // there (prefetched) or arrive in a moment.
+    setShowMobileChat(true);
 
     markLastRead(conversationId);
 
@@ -1897,7 +1960,7 @@ if (loadedMessages) {
 }
 
     /* ----------------------------------------------------------
-     * 4. Reset unread count
+     * 3. Reset unread count
      * ---------------------------------------------------------- */
 
     setUnreadCounts(
@@ -1908,18 +1971,6 @@ if (loadedMessages) {
       }),
     );
     clearMentions(conversationId);
-
-    /* ----------------------------------------------------------
-     * 5. Open mobile chat
-     * ---------------------------------------------------------- */
-
-    setShowMobileChat(true);
-
-    /* ----------------------------------------------------------
-     * 6. Stop typing
-     * ---------------------------------------------------------- */
-
-    setIsTyping(false);
   };
 
   /* ==========================================================
@@ -1928,6 +1979,8 @@ if (loadedMessages) {
 
   const handleMobileBack = () => {
     setShowMobileChat(false);
+    // The chat is closed: new messages in it are unread again.
+    setSelectedConversationId("");
     setIsTyping(false);
   };
 
@@ -2245,24 +2298,34 @@ if (loadedMessages) {
  * MARK CONVERSATION AS READ
  * ========================================================== */
 
+// Messages the server was already told about.
+const askedToReadRef = useRef(new Set<string>());
+
 const markConversationAsRead = async (
   conversationId: ConversationId,
   messages: Message[],
 ) => {
+  // Each message once. This runs with every change of the messages,
+  // also while an answer is on its way, and the server doesn't list
+  // messages that were already read on another device.
   const messageIds =
-    getUnreadIncomingMessageIds(messages);
+    getUnreadIncomingMessageIds(messages).filter(
+      (id) => !askedToReadRef.current.has(id),
+    );
 
   if (messageIds.length === 0) {
     return;
   }
 
-  // New incoming messages were seen: update last_read_at and
-  // clear this chat's unread badge.
-  markLastRead(conversationId);
-  setUnreadCounts((currentCounts) => ({
-    ...currentCounts,
-    [conversationId]: 0,
-  }));
+  messageIds.forEach((id) => askedToReadRef.current.add(id));
+
+  // New incoming messages were seen: clear this chat's unread
+  // badge (the server moves last_read_at with the same request).
+  setUnreadCounts((currentCounts) =>
+    currentCounts[conversationId]
+      ? { ...currentCounts, [conversationId]: 0 }
+      : currentCounts,
+  );
   setMentionCounts((current) =>
     current[conversationId] ? { ...current, [conversationId]: 0 } : current,
   );
@@ -2291,36 +2354,18 @@ const markConversationAsRead = async (
       ));
     }
 
-    const result = await response.json();
+    setMessagesByConversation((currentMessages) => {
+      const current = currentMessages[conversationId] ?? [];
+      const read = markMessagesAsRead(current, messageIds);
 
-    const updatedMessages =
-      result.data as {
-        id: string;
-        status: "read";
-      }[];
-
-    setMessagesByConversation(
-      (currentMessages) => ({
-        ...currentMessages,
-
-        [conversationId]: (
-          currentMessages[conversationId] ?? []
-        ).map((message) => {
-          const wasMarkedRead =
-            updatedMessages.some(
-              (item) => item.id === message.id,
-            );
-
-          return wasMarkedRead
-            ? {
-                ...message,
-                status: "read",
-              }
-            : message;
-        }),
-      }),
-    );
+      return read === current
+        ? currentMessages
+        : { ...currentMessages, [conversationId]: read };
+    });
   }, (error: unknown) => {
+    // Ask again with the next change.
+    messageIds.forEach((id) => askedToReadRef.current.delete(id));
+
     console.error(
       "Failed to mark messages as read:",
       error,
@@ -2343,8 +2388,8 @@ useEffect(() => {
       selectedConversationId
     ];
 
-  // A background tab has not "seen" anything yet.
-  if (!messages || messages.length === 0 || !isPageVisible) {
+  // A background tab, or a chat behind the feed, has not "seen" anything yet.
+  if (!messages || messages.length === 0 || !isPageVisible || !isChatOnScreen) {
     return;
   }
 
@@ -2356,6 +2401,7 @@ useEffect(() => {
   selectedConversationId,
   messagesByConversation,
   isPageVisible,
+  isChatOnScreen,
 ]);
 
   /* ==========================================================
@@ -2532,14 +2578,15 @@ const handleSendMessage = async (
      * ====================================================== */
 
     if (file) {
-      const validationError = validateAttachment(file);
+      const upload = await shrinkPhoto(file);
+      const validationError = validateAttachment(upload);
 
       if (validationError) {
         fail(new ApiRequestError(validationError));
       }
 
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", upload);
 
       const uploadResponse = await fetch(
         `/api/conversations/${conversationId}/${isImage ? "image" : "files"}`,
@@ -2682,30 +2729,6 @@ const handleRetryMessage = (localId: string) => {
     pending.voiceDurationMs,
     pending.conversationId,
   );
-};
-
-
-/* ==========================================================
- * SELECT IMAGE FILE
- *
- * Step 2:
- * 1. Validate selected image
- * 2. Upload image to Storage API
- * 3. Create image-only message
- * 4. Add saved message to UI
- * ========================================================== */
-
-const handleSelectFile = (
-  file: File,
-) => {
-  console.log("Selected image:",
-    {
-      name: file.name,
-      type: file.type,
-      size: file.size,
-    },
-  );
-
 };
 
 
@@ -3206,8 +3229,8 @@ const handleSelectFile = (
   /* ==========================================================
    * LAST MESSAGE PREVIEW / TIME / ACTIVITY
    *
-   * From the newest loaded message, or — for conversations not
-   * opened yet — from the server's lastMessage.
+   * From the newest loaded message, or — when that is older, or
+   * nothing is loaded yet — from the server's lastMessage.
    * ========================================================== */
 
   const lastMessagePreviewByConversation: Record<ConversationId, string> = {};
@@ -3216,7 +3239,12 @@ const handleSelectFile = (
 
   for (const conversation of conversations) {
     const loaded = messagesByConversation[conversation.id];
-    const last = loaded?.[loaded.length - 1];
+    const newest = loaded?.[loaded.length - 1];
+    // After a pause the list can know a newer one than was loaded before.
+    const last =
+      newest && Date.parse(conversation.lastMessage?.createdAt ?? "") > Date.parse(newest.createdAt ?? "")
+        ? undefined
+        : newest;
 
     let preview = "";
     let isMine = false;
@@ -3473,7 +3501,7 @@ const handleSelectFile = (
     else openFeedRoute({ kind: tab === "feed" ? "home" : tab === "reels" ? "reels" : "explore" });
   };
 
-  /** Pull to refresh, and back online: reload chats, friends, activity. */
+  /** Pull to refresh, and after a pause: reload chats, friends, activity. */
   const refreshEverything = async () => {
     refreshFriends();
     reloadActivityRef.current();
@@ -3481,12 +3509,17 @@ const handleSelectFile = (
     return attempt(async () => {
       const list = await fetchConversations();
       setConversations(list);
-      setUnreadCounts(toUnreadCounts(list, selectedConversationIdRef.current));
-      setMentionCounts(toMentionCounts(list, selectedConversationIdRef.current));
+      setLoadFailed(false);
+
+      // The chat I'm looking at has no unread messages.
+      const openId = isChatOnScreenRef.current ? selectedConversationIdRef.current : "";
+      setUnreadCounts(toUnreadCounts(list, openId));
+      setMentionCounts(toMentionCounts(list, openId));
     }, (error: unknown) => {
       console.error("Failed to reload conversations:", error);
     });
   };
+
   /* ----------------------------------------------------------
    * PREFETCH: shortly after start, load the newest chats'
    * messages in the background, so opening them is instant.
@@ -3515,16 +3548,48 @@ const handleSelectFile = (
     return () => window.clearTimeout(timer);
   }, [hasConversations]);
 
-  const refreshEverythingRef = useRef(refreshEverything);
+  /* ----------------------------------------------------------
+   * CATCH UP after a pause (locked phone, lost connection):
+   * Realtime only tells what happens while it is connected, so
+   * load the list and the open chat again.
+   * ---------------------------------------------------------- */
+
+  /** Pauses so far: the open chat loads its reactions again too. */
+  const [pauses, setPauses] = useState(0);
+
+  const catchUp = () => {
+    setPauses((count) => count + 1);
+    void refreshEverything();
+
+    // (Other chats load when they are opened.)
+    if (historyByConversation[selectedConversationId]) {
+      void loadMessages(selectedConversationId, { keepOlder: true });
+    }
+  };
 
   useEffect(() => {
-    refreshEverythingRef.current = refreshEverything;
+    catchUpRef.current = catchUp;
   });
 
   useEffect(() => {
-    const onOnline = () => void refreshEverythingRef.current();
-    window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    const endPause = () => catchUpRef.current();
+    let hiddenAt = Infinity;
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        hiddenAt = Date.now();
+      } else if (Date.now() - hiddenAt > LONG_PAUSE_MS) {
+        endPause();
+      }
+    };
+
+    window.addEventListener("online", endPause);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.removeEventListener("online", endPause);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, []);
 
   const sharePostTo = async (targetConversationId: string): Promise<string | void> => {
@@ -3575,6 +3640,7 @@ const handleSelectFile = (
   };
 
   const chatAreaGroupProps = {
+    pauses,
     isLoadingMessages: Boolean(selectedConversationId) && !activeHistory,
     hasOlderMessages: Boolean(activeHistory?.hasMore),
     onOpenPost: (postId: string) => openFeedRoute({ kind: "post", id: postId }),
@@ -3671,52 +3737,52 @@ const handleSelectFile = (
     <AppShell
       sidebar={sidebar}
       rightPanel={
-        activeView === "feed" ? undefined : (
-        <RightPanel
-          // Reset rename/confirm state per conversation.
-          key={selectedConversationId}
-          conversation={activeConversation}
-          presence={activePresence}
-          currentUserPresence={currentUserPresence}
-          lastSeenText={activeLastSeenText}
-          currentUser={profile}
-          members={activeMembers}
-          getUserStatus={getUserStatus}
-          onAddMembers={() => setDialogMode("add-members")}
-          onRemoveMember={handleRemoveMember}
-          onLeaveGroup={handleLeaveGroup}
-          onRenameGroup={handleRenameGroup}
-          relationship={
-            activeOtherUser
-              ? getRelationship(friendsOverview, activeOtherUser.id)
-              : undefined
-          }
-          onFriendAction={handleFriendAction}
-          onReportUser={
-            activeOtherUser
-              ? () =>
-                  setReportTarget({
-                    userId: activeOtherUser.id,
-                    label: `${activeOtherUser.displayName} (@${activeOtherUser.username})`,
-                  })
-              : undefined
-          }
-          storyPrefs={
-            activeOtherUser
-              ? {
-                  muted: storyPrefs.muted.has(activeOtherUser.id),
-                  hidden: storyPrefs.hidden.has(activeOtherUser.id),
-                }
-              : undefined
-          }
-          onStoryPref={
-            activeOtherUser
-              ? (pref, value) => void handleStoryPref(activeOtherUser.id, pref, value)
-              : undefined
-          }
-          media={activeConversation ? activeMedia : undefined}
-          onOpenImage={setViewerImageId}
-        />
+        activeView === "feed" || !isDesktop ? undefined : (
+          <RightPanel
+            // Reset rename/confirm state per conversation.
+            key={selectedConversationId}
+            conversation={activeConversation}
+            presence={activePresence}
+            currentUserPresence={currentUserPresence}
+            lastSeenText={activeLastSeenText}
+            currentUser={profile}
+            members={activeMembers}
+            getUserStatus={getUserStatus}
+            onAddMembers={() => setDialogMode("add-members")}
+            onRemoveMember={handleRemoveMember}
+            onLeaveGroup={handleLeaveGroup}
+            onRenameGroup={handleRenameGroup}
+            relationship={
+              activeOtherUser
+                ? getRelationship(friendsOverview, activeOtherUser.id)
+                : undefined
+            }
+            onFriendAction={handleFriendAction}
+            onReportUser={
+              activeOtherUser
+                ? () =>
+                    setReportTarget({
+                      userId: activeOtherUser.id,
+                      label: `${activeOtherUser.displayName} (@${activeOtherUser.username})`,
+                    })
+                : undefined
+            }
+            storyPrefs={
+              activeOtherUser
+                ? {
+                    muted: storyPrefs.muted.has(activeOtherUser.id),
+                    hidden: storyPrefs.hidden.has(activeOtherUser.id),
+                  }
+                : undefined
+            }
+            onStoryPref={
+              activeOtherUser
+                ? (pref, value) => void handleStoryPref(activeOtherUser.id, pref, value)
+                : undefined
+            }
+            media={activeConversation ? activeMedia : undefined}
+            onOpenImage={setViewerImageId}
+          />
         )
       }
     >
@@ -3727,6 +3793,8 @@ const handleSelectFile = (
           onMessage={(user) => void handleStartConversation(user)}
           onShare={setSharingPost}
           onRouteChange={setFeedRoute}
+          suggestFriends={friendsOverview !== null && friendsOverview.friends.length < SUGGEST_FRIENDS_BELOW}
+          onFriendsChanged={refreshFriends}
           me={profile}
           onBack={() => setActiveView("messages")}
           onToast={setToast}
@@ -3761,6 +3829,7 @@ const handleSelectFile = (
           <ConversationList
             onRefresh={refreshEverything}
             onOpenMenu={() => setIsMobileMenuOpen(true)}
+            onFindFriends={() => setFriendsTab("add")}
             header={
               <StoriesBar
                 feed={storyFeed}
@@ -3790,6 +3859,7 @@ const handleSelectFile = (
             isLoading={
               isLoadingConversations
             }
+            onRetry={loadFailed && conversations.length === 0 ? retryLoading : undefined}
             selectedConversationId={
               selectedConversationId
             }
@@ -3822,74 +3892,73 @@ const handleSelectFile = (
          * DESKTOP CHAT
          * ==================================================== */}
 
-        <div className="hidden min-w-0 flex-1 flex-col md:flex">
-          <div className="min-h-0 flex-1">
-            {!selectedConversationId ? (
-              <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-(--surface-hover) text-(--primary)">
-                  <MessagesSquare aria-hidden="true" size={30} />
+        {isDesktop && (
+          <div className="hidden min-w-0 flex-1 flex-col md:flex">
+            <div className="min-h-0 flex-1">
+              {!selectedConversationId ? (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-(--surface-hover) text-(--primary)">
+                    <MessagesSquare aria-hidden="true" size={30} />
+                  </div>
+                  <h2 className="text-base font-semibold text-(--text-primary)">
+                    {isLoadingConversations ? t("Loading...") : t("No conversation selected")}
+                  </h2>
+                  {!isLoadingConversations && (
+                    <>
+                      <p className="max-w-sm text-sm text-(--text-secondary)">
+                        {t("Choose a conversation, or find someone to message.")}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDialogMode("direct")
+                        }
+                        className="mt-1 rounded-xl bg-(--primary) px-4 py-2 text-sm font-medium text-white transition hover:brightness-110"
+                      >
+                        {t("New message")}
+                      </button>
+                    </>
+                  )}
                 </div>
-                <h2 className="text-base font-semibold text-(--text-primary)">
-                  {isLoadingConversations
-                    ? "Loading…"
-                    : "No conversation selected"}
-                </h2>
-                {!isLoadingConversations && (
-                  <>
-                    <p className="max-w-sm text-sm text-(--text-secondary)">
-                      Choose a conversation, or find someone to message.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDialogMode("direct")
-                      }
-                      className="mt-1 rounded-xl bg-(--primary) px-4 py-2 text-sm font-medium text-white transition hover:brightness-110"
-                    >
-                      New message
-                    </button>
-                  </>
-                )}
-              </div>
-            ) : (
-            <ChatArea
-              // Remount per conversation so reply/edit state, the
-              // composer draft and image preview never leak into
-              // another conversation.
-              key={selectedConversationId}
-              conversationId={
-                selectedConversationId
-              }
-              conversationName={
-                activeConversationName
-              }
-              conversationFallback={
-                activeConversationFallback
-              }
-              messages={
-                currentMessages
-              }
-              presence={activePresence}
-              {...chatAreaGroupProps}
-              isTyping={isTyping}
-              onSendMessage={
-                handleSendMessage
-              }
-              onRetryMessage={handleRetryMessage}
-              onEditMessage={
-                handleEditMessage
-              }
-              onDeleteMessage={
-                handleDeleteMessage
-              }
-              onSelectFile={handleSelectFile}
-              onTypingChange={
-                handleTypingChange
-              }
-            />
-            )}
+              ) : (
+              <ChatArea
+                // Remount per conversation so reply/edit state, the
+                // composer draft and image preview never leak into
+                // another conversation.
+                key={selectedConversationId}
+                conversationId={
+                  selectedConversationId
+                }
+                conversationName={
+                  activeConversationName
+                }
+                conversationFallback={
+                  activeConversationFallback
+                }
+                messages={
+                  currentMessages
+                }
+                presence={activePresence}
+                {...chatAreaGroupProps}
+                isTyping={isTyping}
+                onSendMessage={
+                  handleSendMessage
+                }
+                onRetryMessage={handleRetryMessage}
+                onEditMessage={
+                  handleEditMessage
+                }
+                onDeleteMessage={
+                  handleDeleteMessage
+                }
+                onTypingChange={
+                  handleTypingChange
+                }
+              />
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {!online && (
@@ -3920,7 +3989,7 @@ const handleSelectFile = (
        * MOBILE CHAT SCREEN
        * ====================================================== */}
 
-      {showMobileChat && activeView === "messages" && (
+      {!isDesktop && isChatOnScreen && (
         <div
           className="
             fixed
@@ -3971,7 +4040,6 @@ const handleSelectFile = (
               onDeleteMessage={
                 handleDeleteMessage
               }
-              onSelectFile={handleSelectFile}
               onTypingChange={
                 handleTypingChange
               }
@@ -3979,23 +4047,25 @@ const handleSelectFile = (
           </div>
         </div>
       )}
-      <NewConversationDialog
-        // Remount when switching between modes.
-        key={dialogMode ?? "closed"}
-        open={dialogMode !== null}
-        initialMode={dialogMode ?? "direct"}
-        onClose={() => setDialogMode(null)}
-        onSelectUser={handleStartConversation}
-        onCreateGroup={handleCreateGroup}
-        onAddMembers={handleAddMembers}
-        excludeUserIds={
-          dialogMode === "add-members"
-            ? (activeMembers ?? []).map((member) => member.user.id)
-            : profile
-              ? [profile.id]
-              : []
-        }
-      />
+      {dialogMode !== null && (
+        <NewConversationDialog
+          // Remount when switching between modes.
+          key={dialogMode}
+          open
+          initialMode={dialogMode}
+          onClose={() => setDialogMode(null)}
+          onSelectUser={handleStartConversation}
+          onCreateGroup={handleCreateGroup}
+          onAddMembers={handleAddMembers}
+          excludeUserIds={
+            dialogMode === "add-members"
+              ? (activeMembers ?? []).map((member) => member.user.id)
+              : profile
+                ? [profile.id]
+                : []
+          }
+        />
+      )}
 
       {toast && (
         <div
@@ -4006,37 +4076,33 @@ const handleSelectFile = (
         </div>
       )}
 
-      <ForwardDialog
-        key={forwardingMessage?.id ?? "forward-closed"}
-        open={forwardingMessage !== null}
-        preview={
-          forwardingMessage
-            ? describeMessageForPreview(forwardingMessage)
-            : ""
-        }
-        conversations={conversations.map((conversation) => ({
-          id: conversation.id,
-          name: conversation.name,
-          avatarUrl: conversation.otherUser?.avatarUrl ?? null,
-          kind: conversation.kind,
-        }))}
-        onClose={() => setForwardingMessage(null)}
-        onForward={handleForward}
-      />
+      {forwardingMessage && (
+        <ForwardDialog
+          key={forwardingMessage.id}
+          open
+          preview={describeMessageForPreview(forwardingMessage)}
+          conversations={conversations.map((conversation) => ({
+            id: conversation.id,
+            name: conversation.name,
+            avatarUrl: conversation.otherUser?.avatarUrl ?? null,
+            kind: conversation.kind,
+          }))}
+          onClose={() => setForwardingMessage(null)}
+          onForward={handleForward}
+        />
+      )}
 
-      <ForwardDialog
-        key={sharingPost?.id ?? "share-closed"}
-        open={sharingPost !== null}
-        title="Share post"
-        sendLabel="Send to {name}"
-        preview={
-          sharingPost
-            ? sharingPost.caption?.trim() ||
-              (sharingPost.isReel ? `🎬 ${t("Reel")}` : `📷 ${t("{name}'s post", { name: sharingPost.author.displayName })}`)
-            : ""
-        }
-        actions={
-          sharingPost && (
+      {sharingPost && (
+        <ForwardDialog
+          key={sharingPost.id}
+          open
+          title="Share post"
+          sendLabel="Send to {name}"
+          preview={
+            sharingPost.caption?.trim() ||
+            (sharingPost.isReel ? `🎬 ${t("Reel")}` : `📷 ${t("{name}'s post", { name: sharingPost.author.displayName })}`)
+          }
+          actions={
             <>
               <button
                 type="button"
@@ -4055,109 +4121,120 @@ const handleSelectFile = (
                 </button>
               )}
             </>
-          )
-        }
-        conversations={conversations.map((conversation) => ({
-          id: conversation.id,
-          name: conversation.name,
-          avatarUrl: conversation.otherUser?.avatarUrl ?? null,
-          kind: conversation.kind,
-        }))}
-        onClose={() => setSharingPost(null)}
-        onForward={sharePostTo}
-      />
-
-      <ImageViewer
-        images={activeImages}
-        startId={viewerImageId}
-        onClose={() => setViewerImageId(null)}
-      />
-
-      <CallOverlay
-        call={call}
-        peerName={callPeer?.displayName ?? "Someone"}
-        peerAvatarUrl={callPeer?.avatarUrl ?? null}
-        onAccept={() => {
-          void acceptCall().then((errorMessage) => {
-            if (errorMessage) {
-              setToast(errorMessage);
-            }
-          });
-        }}
-        onDecline={declineCall}
-        onHangUp={hangUp}
-        onToggleMute={toggleMute}
-        onToggleCamera={toggleCamera}
-        onToggleScreenShare={() => {
-          void toggleScreenShare().then(reportCallError);
-        }}
-      />
-
-      <GroupCallOverlay
-        call={groupCall}
-        groupName={
-          conversations.find((conversation) => conversation.id === groupCall.conversationId)
-            ?.name ?? "Group call"
-        }
-        personFor={(userId) => {
-          if (userId === "me" || userId === profile?.id) {
-            return { name: "You", avatarUrl: profile?.avatarUrl ?? null };
           }
+          conversations={conversations.map((conversation) => ({
+            id: conversation.id,
+            name: conversation.name,
+            avatarUrl: conversation.otherUser?.avatarUrl ?? null,
+            kind: conversation.kind,
+          }))}
+          onClose={() => setSharingPost(null)}
+          onForward={sharePostTo}
+        />
+      )}
 
-          const member = (membersByConversation[groupCall.conversationId ?? ""] ?? []).find(
-            (item) => item.user.id === userId,
-          );
+      {viewerImageId !== null && (
+        <ImageViewer
+          images={activeImages}
+          startId={viewerImageId}
+          onClose={() => setViewerImageId(null)}
+        />
+      )}
 
-          return {
-            name: member?.user.displayName ?? "Member",
-            avatarUrl: member?.user.avatarUrl ?? null,
-          };
-        }}
-        onLeave={leaveGroupCall}
-        onToggleMute={toggleGroupMute}
-        onToggleCamera={toggleGroupCamera}
-        onToggleScreenShare={() => {
-          void toggleGroupScreenShare().then(reportCallError);
-        }}
-      />
+      {call.phase !== "idle" && (
+        <CallOverlay
+          call={call}
+          peerName={callPeer?.displayName ?? "Someone"}
+          peerAvatarUrl={callPeer?.avatarUrl ?? null}
+          onAccept={() => {
+            void acceptCall().then((errorMessage) => {
+              if (errorMessage) {
+                setToast(errorMessage);
+              }
+            });
+          }}
+          onDecline={declineCall}
+          onHangUp={hangUp}
+          onToggleMute={toggleMute}
+          onToggleCamera={toggleCamera}
+          onToggleScreenShare={() => {
+            void toggleScreenShare().then(reportCallError);
+          }}
+        />
+      )}
 
-      <FriendsDialog
-        key={friendsTab === null ? "friends-closed" : "friends-open"}
-        open={friendsTab !== null}
-        initialTab={friendsTab ?? undefined}
-        onClose={() => setFriendsTab(null)}
-        overview={friendsOverview}
-        onChanged={refreshFriends}
-        onMessage={handleMessageFriend}
-        isOnline={(userId) => onlineSet.has(userId)}
-      />
+      {groupCall.phase !== "idle" && (
+        <GroupCallOverlay
+          call={groupCall}
+          groupName={
+            conversations.find((conversation) => conversation.id === groupCall.conversationId)
+              ?.name ?? "Group call"
+          }
+          personFor={(userId) => {
+            if (userId === "me" || userId === profile?.id) {
+              return { name: "You", avatarUrl: profile?.avatarUrl ?? null };
+            }
 
-      <NotificationsDialog
-        open={isNotificationsOpen}
-        onClose={() => setIsNotificationsOpen(false)}
-        incomingRequests={friendsOverview?.incoming ?? []}
-        unreadConversations={unreadConversationItems}
-        onOpenConversation={(conversationId) => {
-          setIsNotificationsOpen(false);
-          void handleSelectConversation(conversationId);
-        }}
-        onFriendsChanged={refreshFriends}
-        activity={activity}
-        onOpenActivity={(item) => {
-          setIsNotificationsOpen(false);
-          openFeedRoute(
-            item.postId
-              ? { kind: "post", id: item.postId }
-              : { kind: "profile", id: item.actor.id },
-          );
-        }}
-      />
+            const member = (membersByConversation[groupCall.conversationId ?? ""] ?? []).find(
+              (item) => item.user.id === userId,
+            );
 
-      <CreateStoryDialog
-        open={isCreateStoryOpen}
-        onClose={() => setIsCreateStoryOpen(false)}
-        onCreate={createStory}
-      />
+            return {
+              name: member?.user.displayName ?? "Member",
+              avatarUrl: member?.user.avatarUrl ?? null,
+            };
+          }}
+          onLeave={leaveGroupCall}
+          onToggleMute={toggleGroupMute}
+          onToggleCamera={toggleGroupCamera}
+          onToggleScreenShare={() => {
+            void toggleGroupScreenShare().then(reportCallError);
+          }}
+        />
+      )}
+
+      {friendsTab !== null && (
+        <FriendsDialog
+          open
+          initialTab={friendsTab}
+          onClose={() => setFriendsTab(null)}
+          overview={friendsOverview}
+          onChanged={refreshFriends}
+          onMessage={handleMessageFriend}
+          isOnline={(userId) => onlineSet.has(userId)}
+        />
+      )}
+
+      {isNotificationsOpen && (
+        <NotificationsDialog
+          open
+          onClose={() => setIsNotificationsOpen(false)}
+          incomingRequests={friendsOverview?.incoming ?? []}
+          unreadConversations={unreadConversationItems}
+          onOpenConversation={(conversationId) => {
+            setIsNotificationsOpen(false);
+            void handleSelectConversation(conversationId);
+          }}
+          onFriendsChanged={refreshFriends}
+          activity={activity}
+          onOpenActivity={(item) => {
+            setIsNotificationsOpen(false);
+            openFeedRoute(
+              item.postId
+                ? { kind: "post", id: item.postId }
+                : { kind: "profile", id: item.actor.id },
+            );
+          }}
+        />
+      )}
+
+      {isCreateStoryOpen && (
+        <CreateStoryDialog
+          open
+          onClose={() => setIsCreateStoryOpen(false)}
+          onCreate={createStory}
+        />
+      )}
 
       {storyViewer && profile && (
         <StoryViewer
@@ -4206,102 +4283,115 @@ const handleSelectFile = (
         />
       )}
 
-      <FoldersDialog
-        open={isFoldersOpen}
-        folders={folders}
-        onClose={() => setIsFoldersOpen(false)}
-        onCreate={(name) =>
-          folderRequest("/api/folders", { method: "POST", body: JSON.stringify({ name }) }, t("Could not create the folder"))
-        }
-        onRename={(folderId, name) =>
-          folderRequest(
-            `/api/folders/${encodeURIComponent(folderId)}`,
-            { method: "PATCH", body: JSON.stringify({ name }) },
-            t("Could not rename the folder"),
-          )
-        }
-        onDelete={async (folderId) => {
-          const failure = await folderRequest(
-            `/api/folders/${encodeURIComponent(folderId)}`,
-            { method: "DELETE" },
-            t("Could not delete the folder"),
-          );
-
-          if (!failure) {
-            setConversations((current) =>
-              current.map((conversation) =>
-                conversation.settings?.folderId === folderId
-                  ? { ...conversation, settings: { ...conversation.settings, folderId: null } }
-                  : conversation,
-              ),
+      {isFoldersOpen && (
+        <FoldersDialog
+          open
+          folders={folders}
+          onClose={() => setIsFoldersOpen(false)}
+          onCreate={(name) =>
+            folderRequest("/api/folders", { method: "POST", body: JSON.stringify({ name }) }, t("Could not create the folder"))
+          }
+          onRename={(folderId, name) =>
+            folderRequest(
+              `/api/folders/${encodeURIComponent(folderId)}`,
+              { method: "PATCH", body: JSON.stringify({ name }) },
+              t("Could not rename the folder"),
+            )
+          }
+          onDelete={async (folderId) => {
+            const failure = await folderRequest(
+              `/api/folders/${encodeURIComponent(folderId)}`,
+              { method: "DELETE" },
+              t("Could not delete the folder"),
             );
-          }
 
-          return failure;
-        }}
-      />
+            if (!failure) {
+              setConversations((current) =>
+                current.map((conversation) =>
+                  conversation.settings?.folderId === folderId
+                    ? { ...conversation, settings: { ...conversation.settings, folderId: null } }
+                    : conversation,
+                ),
+              );
+            }
 
-      <MessageListDialog
-        mode={messageListMode}
-        conversationNames={conversationNames}
-        onClose={() => setMessageListMode(null)}
-        onOpenMessage={openMessage}
-        onUnstar={(messageId) => void handleStarMessage(messageId, false)}
-      />
+            return failure;
+          }}
+        />
+      )}
 
-      <ReportDialog
-        target={reportTarget}
-        onClose={() => setReportTarget(null)}
-        onSubmit={async (input) => {
-          const result = await requestJson(
-            "/api/reports",
-            { method: "POST", body: JSON.stringify(input) },
-            t("Could not send the report"),
-          );
-          return result.ok ? null : result.message;
-        }}
-        onBlock={(userId) => {
-          void friendActions.block(userId).then((failure) => {
-            refreshFriends();
-            setToast(failure ?? t("Blocked"));
-          });
-        }}
-      />
+      {messageListMode !== null && (
+        <MessageListDialog
+          mode={messageListMode}
+          conversationNames={conversationNames}
+          onClose={() => setMessageListMode(null)}
+          onOpenMessage={openMessage}
+          onUnstar={(messageId) => void handleStarMessage(messageId, false)}
+        />
+      )}
 
-      <StatusDialog
-        open={isStatusOpen}
-        current={profile?.status}
-        onClose={() => setIsStatusOpen(false)}
-        onSave={async (status) => {
-          const result = await requestJson(
-            "/api/profile",
-            { method: "PATCH", body: JSON.stringify({ status }) },
-            "Could not save your status",
-          );
+      {reportTarget && (
+        <ReportDialog
+          target={reportTarget}
+          onClose={() => setReportTarget(null)}
+          onSubmit={async (input) => {
+            const result = await requestJson(
+              "/api/reports",
+              { method: "POST", body: JSON.stringify(input) },
+              t("Could not send the report"),
+            );
+            return result.ok ? null : result.message;
+          }}
+          onBlock={(userId) => {
+            void friendActions.block(userId).then((failure) => {
+              refreshFriends();
+              setToast(failure ?? t("Blocked"));
+            });
+          }}
+        />
+      )}
 
-          if (!result.ok) {
-            return result.message;
-          }
+      {isStatusOpen && (
+        <StatusDialog
+          open
+          current={profile?.status}
+          onClose={() => setIsStatusOpen(false)}
+          onSave={async (status) => {
+            const result = await requestJson(
+              "/api/profile",
+              { method: "PATCH", body: JSON.stringify({ status }) },
+              "Could not save your status",
+            );
 
-          const updated = result.data as Profile;
-          setProfile((current) =>
-            current ? { ...current, status: updated.status } : current,
-          );
-          return null;
-        }}
-      />
+            if (!result.ok) {
+              return result.message;
+            }
 
-      <ProfileSettingsDialog
-        open={isSettingsOpen}
-        profile={profile}
-        onClose={() => setIsSettingsOpen(false)}
-        onAccountDeleted={() => router.replace("/auth/login")}
-        onProfileChange={(updated) => {
-          setProfile(updated);
-          // Refresh my name/photo in the open group's member list.
-          setMembersVersion((version) => version + 1);
-        }}
-      />
+            const updated = result.data as Profile;
+            setProfile((current) =>
+              current ? { ...current, status: updated.status } : current,
+            );
+            return null;
+          }}
+        />
+      )}
+
+      {isSettingsOpen && (
+        <ProfileSettingsDialog
+          open
+          profile={profile}
+          onClose={() => setIsSettingsOpen(false)}
+          onAccountDeleted={() => router.replace("/auth/login")}
+          onProfileChange={(updated) => {
+            setProfile(updated);
+            // Refresh my name/photo in the open group's member list.
+            setMembersVersion((version) => version + 1);
+          }}
+        />
+      )}
+
+      {/* Once the list is shown, so measuring never delays it. */}
+      {!isLoadingConversations && <PerformanceReporter />}
     </AppShell>
   );
 }

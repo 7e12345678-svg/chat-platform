@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { LOCATION_PREVIEW } from "@/lib/chat/location";
 import { z } from "zod";
 
+import type { ChatSettings, SettingsPatch } from "@/lib/chat/organize-shared";
 import { isUuid } from "@/lib/profiles/profile";
 
 /* ============================================================
@@ -12,19 +13,7 @@ import { isUuid } from "@/lib/profiles/profile";
  * Both tables are API-only (service role).
  * ============================================================ */
 
-export interface ChatSettings {
-  /** ISO time the mute ends; null = not muted. */
-  mutedUntil: string | null;
-  archivedAt: string | null;
-  pinnedAt: string | null;
-  folderId: string | null;
-}
-
-export interface ChatFolder {
-  id: string;
-  name: string;
-  position: number;
-}
+export * from "@/lib/chat/organize-shared";
 
 interface SettingsRow {
   conversation_id: string;
@@ -34,26 +23,11 @@ interface SettingsRow {
   folder_id: string | null;
 }
 
-export const EMPTY_SETTINGS: ChatSettings = {
-  mutedUntil: null,
-  archivedAt: null,
-  pinnedAt: null,
-  folderId: null,
-};
-
 export const MAX_PINNED_CHATS = 5;
 export const MAX_FOLDERS = 10;
 
 /** "Muted forever" is stored as a far-future time. */
 export const FOREVER = "9999-12-31T00:00:00.000Z";
-
-export function isMuted(settings: ChatSettings | null | undefined, now: number = Date.now()): boolean {
-  if (!settings?.mutedUntil) {
-    return false;
-  }
-
-  return new Date(settings.mutedUntil).getTime() > now;
-}
 
 export function mapSettingsRow(row: SettingsRow): ChatSettings {
   return {
@@ -138,9 +112,7 @@ export const SettingsPatchSchema = z
     folderId: z.string().refine(isUuid, "Invalid folder").nullable().optional(),
   })
   .strict()
-  .refine((value) => Object.keys(value).length > 0, "Nothing to change");
-
-export type SettingsPatch = z.infer<typeof SettingsPatchSchema>;
+  .refine((value) => Object.keys(value).length > 0, "Nothing to change") satisfies z.ZodType<SettingsPatch>;
 
 export function muteUntil(minutes: number | null, now: number = Date.now()): string | null {
   if (minutes === null) {

@@ -26,17 +26,13 @@ const geistSans = Geist({
 });
 
 /**
- * Monospace font.
- *
- * Used later for:
- * - Code
- * - Technical information
- * - IDs
- * - Developer/admin interfaces
+ * Monospace font, for code in messages. Most people never see
+ * it: downloaded only when a message uses it.
  */
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  preload: false,
 });
 
 

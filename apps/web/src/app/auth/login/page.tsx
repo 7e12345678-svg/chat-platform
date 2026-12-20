@@ -6,6 +6,9 @@ import { LockKeyhole, MonitorSmartphone, RefreshCw, ShieldCheck, Zap } from "luc
 
 import { clearOfflineData } from "@/lib/offline";
 
+import { SocialLogin } from "@/components/auth/SocialLogin";
+import { signInErrorMessage } from "@/lib/auth/sign-in-error";
+
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,11 +26,20 @@ export default function LoginPage() {
     void clearOfflineData();
   }, []);
 
-  // /auth/login?mfa=1: signed in with the password already.
+  // /auth/login?mfa=1: signed in already, the 2FA code is next.
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      if (new URLSearchParams(window.location.search).get("mfa") === "1") {
+      const params = new URLSearchParams(window.location.search);
+
+      if (params.get("mfa") === "1") {
         setMfaStep(true);
+      }
+
+      // /auth/login?error=…: Google / Apple sign-in didn't finish.
+      const oauthError = signInErrorMessage(params.get("error"));
+
+      if (oauthError) {
+        setError(oauthError);
       }
     }, 0);
     return () => window.clearTimeout(timer);
@@ -413,29 +425,19 @@ password,
               </form>
               )}
 
-              <div className="my-8 flex items-center gap-4">
-                <div className="h-px flex-1 bg-white/8" />
-                <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-white/25">
-                  Or continue with
-                </span>
-                <div className="h-px flex-1 bg-white/8" />
-              </div>
+              {!mfaStep && (
+                <>
+                  <div className="my-8 flex items-center gap-4">
+                    <div className="h-px flex-1 bg-white/8" />
+                    <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-white/25">
+                      Or continue with
+                    </span>
+                    <div className="h-px flex-1 bg-white/8" />
+                  </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5 text-sm text-white/70 transition-all hover:border-white/20 hover:bg-white/[0.06]"
-                >
-                  Continue with Google
-                </button>
-
-                <button
-                  type="button"
-                  className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5 text-sm text-white/70 transition-all hover:border-white/20 hover:bg-white/[0.06]"
-                >
-                  Continue with Apple
-                </button>
-              </div>
+                  <SocialLogin />
+                </>
+              )}
 
               <div className="mt-8 text-center">
                 <p className="text-sm text-white/40">

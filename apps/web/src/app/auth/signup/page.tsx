@@ -4,6 +4,8 @@ import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { MonitorSmartphone, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 
+import { SocialLogin } from "@/components/auth/SocialLogin";
+
 export default function SignupPage() {
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
@@ -427,21 +429,7 @@ export default function SignupPage() {
             </div>
 
             {/* Social buttons */}
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5 text-sm text-white/65 transition-all hover:bg-white/[0.07] hover:text-white"
-              >
-                Continue with Google
-              </button>
-
-              <button
-                type="button"
-                className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5 text-sm text-white/65 transition-all hover:bg-white/[0.07] hover:text-white"
-              >
-                Continue with Apple
-              </button>
-            </div>
+            <SocialLogin />
 
             {/* Login link */}
             <p className="mt-7 text-center text-sm text-white/40">

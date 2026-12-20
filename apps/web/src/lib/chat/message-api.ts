@@ -3,6 +3,7 @@ import { LOCATION_PREVIEW, readLocation, type MessageLocation } from "@/lib/chat
 
 import { readCallInfo, type CallInfo } from "@/lib/calls/call-info";
 import { readStoryRef, type ApiStoryRef, type StoryRef } from "@/lib/chat/story-ref";
+import { asDownload, signUrls } from "@/lib/signed-urls";
 
 import type { ApiPoll, PollOption } from "./rich";
 
@@ -21,9 +22,6 @@ export const MESSAGE_SELECT =
 
 export const IMAGE_BUCKET = "message-images";
 export const FILE_BUCKET = "message-files";
-
-/** Signed URLs live for one hour. */
-const SIGNED_URL_SECONDS = 60 * 60;
 
 export interface MessageRow {
   id: string;
@@ -150,61 +148,6 @@ function toStatus(value: string): ApiMessage["status"] {
   return value === "read" || value === "delivered" ? value : "sent";
 }
 
-/** Signed URLs for many paths of one bucket, keyed by path. */
-async function signPaths(
-  supabase: SupabaseClient,
-  bucket: string,
-  paths: string[],
-  options?: { download?: boolean },
-): Promise<Map<string, string>> {
-  const unique = [...new Set(paths)];
-  const urls = new Map<string, string>();
-
-  if (unique.length === 0) {
-    return urls;
-  }
-
-  // Files are downloaded (Content-Disposition: attachment) so
-  // an uploaded HTML/PDF is never rendered inline.
-  if (options?.download) {
-    await Promise.all(
-      unique.map(async (path) => {
-        const fileName = path.split("/").pop() ?? "file";
-        const { data, error } = await supabase.storage
-          .from(bucket)
-          .createSignedUrl(path, SIGNED_URL_SECONDS, {
-            download: fileName.replace(/^[0-9a-f-]{36}-/, ""),
-          });
-
-        if (error) {
-          console.error("Failed to sign file URL:", error);
-        } else if (data?.signedUrl) {
-          urls.set(path, data.signedUrl);
-        }
-      }),
-    );
-
-    return urls;
-  }
-
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrls(unique, SIGNED_URL_SECONDS);
-
-  if (error) {
-    console.error(`Failed to sign ${bucket} URLs:`, error);
-    return urls;
-  }
-
-  for (const item of data ?? []) {
-    if (item.path && item.signedUrl) {
-      urls.set(item.path, item.signedUrl);
-    }
-  }
-
-  return urls;
-}
-
 interface PollRow {
   id: string;
   message_id: string;
@@ -317,16 +260,15 @@ export async function toApiMessages(
     missingReplyIds.length > 0
       ? supabase.from("messages").select(MESSAGE_SELECT).in("id", missingReplyIds)
       : null,
-    signPaths(
+    signUrls(
       supabase,
       IMAGE_BUCKET,
       visible.map((row) => row.image_url).filter((p): p is string => Boolean(p)),
     ),
-    signPaths(
+    signUrls(
       supabase,
       FILE_BUCKET,
       visible.map((row) => row.file_path).filter((p): p is string => Boolean(p)),
-      { download: true },
     ),
     loadPolls(
       supabase,
@@ -351,6 +293,8 @@ export async function toApiMessages(
     const location = deleted ? null : readLocation(row.location);
     const isRich = Boolean(row.sticker || row.gif_url || row.has_poll || callInfo || location);
     const replyRow = row.reply_to_id ? byId.get(row.reply_to_id) : undefined;
+
+    const fileUrl = row.file_path ? fileUrls.get(row.file_path) : undefined;
 
     // Replies only show messages of the same conversation.
     const replyTo =
@@ -379,7 +323,9 @@ export async function toApiMessages(
               name: row.file_name,
               size: row.file_size ?? 0,
               type: row.file_type ?? "application/octet-stream",
-              url: fileUrls.get(row.file_path) ?? null,
+              // Downloaded, never opened in the page: an uploaded
+              // HTML or PDF file can't run or render here.
+              url: fileUrl ? asDownload(fileUrl, row.file_name) : null,
               voiceDurationMs: row.voice_duration_ms ?? null,
             }
           : null,
@@ -434,7 +380,7 @@ async function loadLiveStoryImages(
 
   const rows = (data ?? []) as { id: string; image_path: string | null }[];
   const paths = rows.map((row) => row.image_path).filter((path): path is string => Boolean(path));
-  const urls = await signPaths(supabase, STORY_BUCKET, paths);
+  const urls = await signUrls(supabase, STORY_BUCKET, paths);
 
   for (const row of rows) {
     live.set(row.id, row.image_path ? (urls.get(row.image_path) ?? null) : null);

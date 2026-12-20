@@ -32,6 +32,7 @@ import { LinkPreviewCard } from "@/components/chat/LinkPreviewCard";
 import { SharedPostCard } from "@/components/feed/SharedPostCard";
 import { postIdFromLink } from "@/lib/posts-shared";
 import { PollCard } from "@/components/chat/PollCard";
+import { withMyReactions, type MyReaction, type ReactionSummary } from "@/lib/chat/reactions-shared";
 import { subscribeToReactions } from "@/lib/chat/realtime";
 import { t, tn } from "@/lib/i18n";
 
@@ -125,17 +126,6 @@ export interface UserPresence {
   lastSeenAt?: number;
 }
 
-/* ============================================================
- * ប្រភេទប្រតិកម្ម
- * ============================================================ */
-
-interface MessageReaction {
-  emoji: string;
-  count: number;
-  reacted: boolean;
-}
-
-
 /**
  * Props ដែលទទួលបានពីទំព័រមេ។
  */
@@ -178,6 +168,8 @@ export interface ChatAreaProps {
   /** Groups: who has read up to my latest message. */
   seenBy?: { messageId: string; names: string[]; total: number } | null;
   onError?: (message: string) => void;
+  /** Pauses of the app so far (locked phone, lost connection): reactions may have been missed. */
+  pauses?: number;
 
   /* ---------- rich messages ---------- */
   onSendSticker?: (sticker: string) => void;
@@ -272,7 +264,7 @@ onSelectFile?: (file: File) => void;
  */
 async function fetchConversationReactions(
   conversationId: string,
-): Promise<Record<string, MessageReaction[]> | null> {
+): Promise<Record<string, ReactionSummary[]> | null> {
   try {
     const response = await fetch(
       `/api/conversations/${encodeURIComponent(
@@ -492,6 +484,7 @@ export function ChatArea({
   activeGroupCallId = null,
   seenBy = null,
   onError,
+  pauses = 0,
   hasOlderMessages = false,
   isLoadingOlder = false,
   onLoadOlder,
@@ -808,9 +801,13 @@ const [newMessageCount, setNewMessageCount] = useState(0);
  * ស្ថានភាពប្រតិកម្ម
  * ========================================================== */
 
-const [reactions, setReactions] = useState<
-  Record<string, MessageReaction[]>
+/** What the server told about, by message. */
+const [savedReactions, setSavedReactions] = useState<
+  Record<string, ReactionSummary[]>
 >({});
+/** My taps it hasn't answered yet: shown at once. */
+const [reactionTaps, setReactionTaps] = useState<MyReaction[]>([]);
+const reactions = withMyReactions(savedReactions, reactionTaps);
 
   /* ==========================================================
  * SEND MESSAGE FROM COMPOSER
@@ -884,72 +881,31 @@ const handleComposerSendVoice = (file: File, durationMs: number) => {
 const quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 
 /* ==========================================================
- * បិទ/បើកប្រតិកម្ម
+ * REACTIONS
  *
- * បច្ចុប្បន្នសម្រាប់ UI ក្នុងមូលដ្ឋានប៉ុណ្ណោះ។
- * ពេលក្រោយវានឹងហៅ Messages API។
+ * All of the chat's when it opens, after that only of the
+ * message that changed.
  * ========================================================== */
 
-/* ==========================================================
- * REACTION API
- * ========================================================== */
+const getReactionsApiUrl = (messageId: string) =>
+  `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/reactions`;
 
-const getReactionsApiUrl = (
-  messageId: string,
-) =>
-  `/api/conversations/${encodeURIComponent(
-    conversationId,
-  )}/messages/${encodeURIComponent(
-    messageId,
-  )}/reactions`;
+const loadMessageReactions = (messageId: string) =>
+  attempt(async () => {
+    const response = await fetch(getReactionsApiUrl(messageId), { cache: "no-store" });
+    const result = response.ok ? await response.json() : null;
 
-/* ==========================================================
- * LOAD REACTIONS
- * ========================================================== */
-
-const loadMessageReactions = async (
-  messageId: string,
-) => {
-  return attempt(async () => {
-    const response = await fetch(
-      getReactionsApiUrl(messageId),
-      {
-        method: "GET",
-        cache: "no-store",
-      },
-    );
-
-    if (!response.ok) {
-      return;
+    if (Array.isArray(result?.data)) {
+      setSavedReactions((current) => ({ ...current, [messageId]: result.data }));
     }
-
-    const result = await response.json();
-
-    if (!result.success) {
-      return;
-    }
-
-    setReactions((current) => ({
-      ...current,
-      [messageId]: Array.isArray(result.data)
-        ? result.data
-        : [],
-    }));
   }, (error: unknown) => {
-    console.error(
-      "Failed to load message reactions:",
-      error,
-    );
+    console.error("Failed to load message reactions:", error);
   });
-};
 
-/* ==========================================================
- * LOAD REACTIONS WHEN CONVERSATION / MESSAGE COUNT CHANGES
- *
+/*
  * `cancelled` ការពារ response ចាស់ (ការសន្ទនាមុន)
  * មិនឱ្យសរសេរជាន់លើប្រតិកម្មរបស់ការសន្ទនាបច្ចុប្បន្ន។
- * ========================================================== */
-
+ */
 useEffect(() => {
   if (!conversationId) {
     return;
@@ -959,18 +915,21 @@ useEffect(() => {
 
   void fetchConversationReactions(conversationId).then((data) => {
     if (!cancelled && data) {
-      setReactions(data);
+      setSavedReactions(data);
     }
   });
 
   return () => {
     cancelled = true;
   };
-}, [conversationId, messages.length]);
+}, [conversationId, pauses]);
 
-/* ==========================================================
- * REALTIME REACTIONS
- * ========================================================== */
+/** Somebody reacted, in any of my chats. */
+const handleNewReaction = useEffectEvent((messageId: string) => {
+  if (messages.some((message) => message.id === messageId)) {
+    void loadMessageReactions(messageId);
+  }
+});
 
 useEffect(() => {
   if (!conversationId) {
@@ -979,10 +938,20 @@ useEffect(() => {
 
   let cancelled = false;
 
-  const channel = subscribeToReactions(() => {
+  const channel = subscribeToReactions((messageId) => {
+    if (cancelled) {
+      return;
+    }
+
+    if (messageId) {
+      handleNewReaction(messageId);
+      return;
+    }
+
+    // One was taken back: Realtime doesn't say from which message.
     void fetchConversationReactions(conversationId).then((data) => {
       if (!cancelled && data) {
-        setReactions(data);
+        setSavedReactions(data);
       }
     });
   });
@@ -993,76 +962,42 @@ useEffect(() => {
   };
 }, [conversationId]);
 
-/* ==========================================================
- * TOGGLE REACTION
- *
- * If the current user already reacted:
- *   DELETE
- *
- * Otherwise:
- *   POST
- * ========================================================== */
+/** Taps reach the server one after the other: the last one counts. */
+const reactionQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
-const handleReaction = async (
-  messageId: string,
-  emoji: string,
-) => {
-  await attempt(async () => {
-    const currentReactions =
-      reactions[messageId] ?? [];
+/** Add my reaction, or take it back. */
+const handleReaction = (messageId: string, emoji: string) => {
+  const isMine = (reactions[messageId] ?? []).some(
+    (reaction) => reaction.emoji === emoji && reaction.reacted,
+  );
+  const tap: MyReaction = { messageId, emoji, reacted: !isMine };
 
-    const existingReaction =
-      currentReactions.find(
-        (reaction) =>
-          reaction.emoji === emoji,
-      );
+  const send = () =>
+    attempt(async () => {
+      const response = await fetch(getReactionsApiUrl(messageId), {
+        method: tap.reacted ? "POST" : "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emoji }),
+      });
 
-    const alreadyReacted =
-      existingReaction?.reacted === true;
+      return response.ok;
+    }, (error: unknown) => {
+      console.error("Failed to update reaction:", error);
+      return false;
+    });
 
-    const response = await fetch(
-      getReactionsApiUrl(messageId),
-      {
-        method: alreadyReacted
-          ? "DELETE"
-          : "POST",
+  setReactionTaps((current) => [...current, tap]);
 
-        headers: {
-          "Content-Type":
-            "application/json",
-        },
+  reactionQueueRef.current = reactionQueueRef.current.then(send).then((isSaved) => {
+    setReactionTaps((current) => current.filter((item) => item !== tap));
 
-        body: JSON.stringify({
-          emoji,
-        }),
-      },
-    );
-
-    const result =
-      await response.json().catch(
-        () => null,
-      );
-
-    if (!response.ok) {
-      console.error(
-        "Reaction request failed:",
-        result,
-      );
+    if (isSaved) {
+      setSavedReactions((current) => withMyReactions(current, [tap]));
     } else {
-      await loadMessageReactions(
-        messageId,
-      );
+      onError?.(t("Could not send the reaction"));
+      void loadMessageReactions(messageId);
     }
-  }, (error: unknown) => {
-    console.error(
-      "Failed to update reaction:",
-      error,
-    );
   });
-
-  // Always close the menus (no try/finally: the React Compiler skips it).
-  setActiveMessageId(null);
-  setReactionMessageId(null);
 };
 
 
@@ -1919,7 +1854,7 @@ useEffect(() => {
            ) : message.storyRef.imageUrl ? (
              // Signed storage URL.
              // eslint-disable-next-line @next/next/no-img-element
-             <img src={message.storyRef.imageUrl} alt={t("Story")} className="h-full w-full object-cover" />
+             <img src={message.storyRef.imageUrl} alt={t("Story")} loading="lazy" className="h-full w-full object-cover" />
            ) : (
              <span className="line-clamp-4 px-0.5 text-center">{message.storyRef.text}</span>
            )}
