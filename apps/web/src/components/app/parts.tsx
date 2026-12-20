@@ -102,6 +102,11 @@ export const MessageListDialog = lazyPart(
   closes,
 );
 
+export const CompanionIntroDialog = lazyPart(
+  () => import("@/components/companion/CompanionIntroDialog").then((module) => module.CompanionIntroDialog),
+  closes,
+);
+
 export const ReportDialog = lazyPart(
   () => import("@/components/moderation/ReportDialog").then((module) => module.ReportDialog),
   closes,
@@ -120,6 +125,7 @@ const OTHERS = [
   StoryViewer,
   ImageViewer,
   NewConversationDialog,
+  CompanionIntroDialog,
   NotificationsDialog,
   FriendsDialog,
   StickerPicker,

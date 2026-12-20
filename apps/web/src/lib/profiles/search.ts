@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { getBlockedUserIds } from "@/lib/chat/blocks";
+import { isCompanion } from "@/lib/companion/shared";
 import { mapProfileRow, PROFILE_SELECT, type Profile, type ProfileRow } from "@/lib/profiles/profile";
 
 export const MAX_PEOPLE_QUERY_LENGTH = 50;
@@ -18,7 +19,8 @@ export function cleanPeopleQuery(raw: string): string {
 
 /**
  * People whose username or display name contains `query`, except
- * the viewer and anyone blocked either way. Usernames first.
+ * the viewer, anyone blocked either way and the AI (not a person).
+ * Usernames first.
  */
 export async function searchProfiles(
   supabase: SupabaseClient,
@@ -54,7 +56,7 @@ export async function searchProfiles(
   const results = new Map<string, Profile>();
 
   for (const row of [...(byUsername.data as ProfileRow[]), ...(byDisplayName.data as ProfileRow[])]) {
-    if (!results.has(row.id) && !blockedIds.has(row.id)) {
+    if (!results.has(row.id) && !blockedIds.has(row.id) && !isCompanion(row.id)) {
       results.set(row.id, mapProfileRow(row));
     }
   }

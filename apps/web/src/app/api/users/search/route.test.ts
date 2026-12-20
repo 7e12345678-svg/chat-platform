@@ -13,6 +13,8 @@ vi.mock("@/lib/supabase/server", () => ({
   createSupabaseAdminClient: mockAdminClient,
 }));
 
+import { COMPANION_ID, COMPANION_NAME, COMPANION_USERNAME } from "@/lib/companion/shared";
+
 import { GET } from "./route";
 
 const search = (q: string) =>
@@ -100,5 +102,15 @@ describe("GET /api/users/search", () => {
     const response = await search("dara");
 
     expect(response.status).toBe(500);
+  });
+
+  it("never lists the AI as a person", async () => {
+    const companion = { id: COMPANION_ID, username: COMPANION_USERNAME, display_name: COMPANION_NAME, avatar_url: null };
+    const fake = createFakeSupabase(() => ({ data: [companion, dara], error: null }));
+    mockAdminClient.mockReturnValue(fake.client);
+
+    const people = (await (await search("AI")).json()).data as { id: string }[];
+
+    expect(people.map((person) => person.id)).toEqual([dara.id]);
   });
 });

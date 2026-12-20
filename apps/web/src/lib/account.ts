@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { FILE_BUCKET, IMAGE_BUCKET } from "@/lib/chat/message-api";
+import { isCompanionChat } from "@/lib/companion/shared";
 import { AVATAR_BUCKET, getAvatarPathFromUrl } from "@/lib/profiles/avatar";
 
 /* ============================================================
@@ -87,7 +88,7 @@ async function removeObjects(supabase: SupabaseClient, bucket: string, paths: st
 /**
  * Remove a user's data before the auth user is deleted:
  * - leaves every conversation (groups get a new owner, empty
- *   groups are deleted)
+ *   groups and the chat with the AI are deleted)
  * - clears the content of their messages and deletes their
  *   uploaded files
  * - deletes their profile photo
@@ -118,9 +119,14 @@ export async function deleteAccountData(supabase: SupabaseClient, userId: string
 
     const { data: conversation } = await supabase
       .from("conversations")
-      .select("kind")
+      .select("kind, direct_key")
       .eq("id", conversationId)
       .maybeSingle();
+
+    if (isCompanionChat(conversation?.direct_key)) {
+      await supabase.from("conversations").delete().eq("id", conversationId);
+      continue;
+    }
 
     if (conversation?.kind !== "group") {
       continue;

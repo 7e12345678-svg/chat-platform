@@ -3,6 +3,7 @@ import { LOCATION_PREVIEW, readLocation, type MessageLocation } from "@/lib/chat
 import { rateLimitResponse } from "@/lib/rate-limit";
 
 import { requireUser } from "@/lib/auth/requireUser";
+import { runAfterResponse } from "@/lib/background";
 import { isAllowedFileType, MAX_FILE_SIZE_BYTES } from "@/lib/chat/attachments";
 import { checkBlockedInDirect } from "@/lib/chat/blocks";
 import { prepareForward, type ForwardFields } from "@/lib/chat/forward";
@@ -20,6 +21,9 @@ import {
   membershipErrorResponse,
   updateLastRead,
 } from "@/lib/chat/membership";
+import { replyAsCompanion } from "@/lib/companion/reply";
+import { checkCompanionMessage } from "@/lib/companion/rules";
+import { isCompanionChat } from "@/lib/companion/shared";
 import { isUuid } from "@/lib/profiles/profile";
 import { notifyNewMessage, previewForPush, schedulePush } from "@/lib/push";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
@@ -51,27 +55,31 @@ function jsonError(message: string, status: number) {
   return NextResponse.json({ success: false, message }, { status });
 }
 
-/** 404 when the conversation does not exist, 500 on error. */
+type FoundConversation =
+  | { ok: true; directKey: string | null }
+  /** 404 when the conversation does not exist, 500 on error. */
+  | { ok: false; response: NextResponse };
+
 async function findConversation(
   supabase: AdminClient,
   conversationId: string,
-): Promise<NextResponse | null> {
+): Promise<FoundConversation> {
   const { data, error } = await supabase
     .from("conversations")
-    .select("id")
+    .select("id, direct_key")
     .eq("id", conversationId)
     .maybeSingle();
 
   if (error) {
     console.error("Failed to load conversation:", error);
-    return jsonError("Failed to load conversation", 500);
+    return { ok: false, response: jsonError("Failed to load conversation", 500) };
   }
 
   if (!data) {
-    return jsonError("Conversation not found", 404);
+    return { ok: false, response: jsonError("Conversation not found", 404) };
   }
 
-  return null;
+  return { ok: true, directKey: (data.direct_key as string | null) ?? null };
 }
 
 /**
@@ -105,13 +113,13 @@ export async function GET(request: Request, { params }: RouteContext) {
   const supabase = createSupabaseAdminClient();
 
   // Both checks at once: one round trip instead of two.
-  const [notFound, membership] = await Promise.all([
+  const [conversation, membership] = await Promise.all([
     findConversation(supabase, conversationId),
     checkConversationMembership(supabase, conversationId, user.id),
   ]);
 
-  if (notFound) {
-    return notFound;
+  if (!conversation.ok) {
+    return conversation.response;
   }
 
   if (!membership.ok) {
@@ -352,10 +360,10 @@ export async function POST(request: Request, { params }: RouteContext) {
   const { conversationId } = await params;
   const supabase = createSupabaseAdminClient();
 
-  const notFound = await findConversation(supabase, conversationId);
+  const conversation = await findConversation(supabase, conversationId);
 
-  if (notFound) {
-    return notFound;
+  if (!conversation.ok) {
+    return conversation.response;
   }
 
   const membership = await checkConversationMembership(
@@ -369,6 +377,16 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
 
   const body = await request.json().catch(() => null);
+
+  /* ---------- to the AI: text and stickers, so many a day ---------- */
+
+  const toCompanion = isCompanionChat(conversation.directKey)
+    ? await checkCompanionMessage(supabase, conversationId, user.id, body)
+    : null;
+
+  if (toCompanion && !toCompanion.ok) {
+    return jsonError(toCompanion.message, toCompanion.status);
+  }
 
   /* ---------- forward: copy another message ---------- */
 
@@ -546,14 +564,25 @@ export async function POST(request: Request, { params }: RouteContext) {
     return jsonError("Failed to save message", 500);
   }
 
-  schedulePush(() =>
-    notifyNewMessage(supabase, {
-      conversationId,
-      senderId: user.id,
-      preview: previewForPush(data as MessageRow),
-      mentions,
-    }),
-  );
+  if (toCompanion) {
+    runAfterResponse("The AI's answer", () =>
+      replyAsCompanion(supabase, {
+        conversationId,
+        userId: user.id,
+        messageId: (data as MessageRow).id,
+        helpOnly: toCompanion.helpOnly,
+      }),
+    );
+  } else {
+    schedulePush(() =>
+      notifyNewMessage(supabase, {
+        conversationId,
+        senderId: user.id,
+        preview: previewForPush(data as MessageRow),
+        mentions,
+      }),
+    );
+  }
 
   const [message] = await toApiMessages(supabase, [data as MessageRow], user.id);
 

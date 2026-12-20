@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import type { MemberRole } from "@/lib/chat/membership";
+import { isCompanion } from "@/lib/companion/shared";
 import {
   isUuid,
   mapProfileRow,
@@ -44,14 +45,15 @@ export type LoadMembersResult =
 
 /**
  * Unique user ids from a request body, or null when the value
- * is not an array of uuids.
+ * is not an array of uuids. Without the AI: it isn't a person
+ * and can't follow a group.
  */
 export function parseUserIds(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.every(isUuid)) {
     return null;
   }
 
-  return [...new Set(value)];
+  return [...new Set(value)].filter((id) => !isCompanion(id));
 }
 
 /**

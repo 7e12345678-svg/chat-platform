@@ -176,6 +176,8 @@ export interface ChatAreaProps {
   onSendGif?: (url: string) => void;
   /** Send my current location (resolves to an error or null). */
   onSendLocation?: (location: MessageLocation) => Promise<string | null>;
+  /** Photos and files can be attached (default). */
+  canAttach?: boolean;
   /** Groups only. Resolves to an error message or null. */
   onCreatePoll?: (input: PollInput) => Promise<string | null>;
   onVotePoll?: (messageId: string, pollId: string, optionIds: string[]) => Promise<void>;
@@ -475,6 +477,7 @@ export function ChatArea({
   onSendSticker,
   onSendGif,
   onSendLocation,
+  canAttach,
   onCreatePoll,
   onVotePoll,
   onClosePoll,
@@ -2668,6 +2671,7 @@ useEffect(() => {
   <div className="mt-2 flex items-end gap-3">
 
     <Avatar
+      src={conversationAvatarUrl ?? undefined}
       fallback={displayFallback}
       size="sm"
       online={isRemoteOnline}
@@ -2796,6 +2800,7 @@ useEffect(() => {
   onSendSticker={onSendSticker}
   onSendGif={onSendGif}
   onSendLocation={onSendLocation}
+  canAttach={canAttach}
   onCreatePoll={isGroup ? onCreatePoll : undefined}
 />
 

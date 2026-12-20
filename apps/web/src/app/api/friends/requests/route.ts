@@ -4,6 +4,7 @@ import { rateLimitResponse } from "@/lib/rate-limit";
 
 import { requireUser } from "@/lib/auth/requireUser";
 import { blockMessage, getBlockState } from "@/lib/chat/blocks";
+import { isCompanion } from "@/lib/companion/shared";
 import { findFriendRequest } from "@/lib/friends/friends";
 import { isUuid } from "@/lib/profiles/profile";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
@@ -45,6 +46,10 @@ export async function POST(request: Request) {
 
   if (otherUserId === user.id) {
     return jsonError("You cannot add yourself", 400);
+  }
+
+  if (isCompanion(otherUserId)) {
+    return jsonError("This is an AI, not a person.", 400);
   }
 
   const supabase = createSupabaseAdminClient();

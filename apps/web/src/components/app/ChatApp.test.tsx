@@ -13,6 +13,7 @@ const realtime = vi.hoisted(() => ({
   inbox: null as null | ((row: Row) => void),
   reconnected: null as null | (() => void),
   open: new Map<string, (row: Row) => void>(),
+  typing: null as null | ((isTyping: boolean) => void),
 }));
 const playSound = vi.hoisted(() => vi.fn());
 const shrinkPhoto = vi.hoisted(() => vi.fn(async (file: File) => file));
@@ -29,7 +30,10 @@ vi.mock("@/lib/chat/presence", () => ({
 }));
 vi.mock("@/lib/chat/typing", () => ({
   broadcastTyping: async () => undefined,
-  subscribeToTyping: () => ({ unsubscribe: () => undefined }),
+  subscribeToTyping: (_conversationId: string, _userId: string, onTyping: (isTyping: boolean) => void) => {
+    realtime.typing = onTyping;
+    return { unsubscribe: () => undefined };
+  },
 }));
 vi.mock("@/lib/chat/realtime", () => {
   const channel = () => ({ unsubscribe: () => undefined });
@@ -60,6 +64,8 @@ vi.mock("@/lib/shrink-photo", async (original) => ({
   ...(await original<typeof import("@/lib/shrink-photo")>()),
   shrinkPhoto,
 }));
+
+import { COMPANION_AVATAR, COMPANION_ID, COMPANION_NAME, COMPANION_USERNAME } from "@/lib/companion/shared";
 
 import ChatApp from "./ChatApp";
 
@@ -97,6 +103,7 @@ function setScreen(size: "phone" | "desktop") {
 
 beforeEach(() => {
   realtime.inbox = null;
+  realtime.typing = null;
   realtime.open.clear();
   requests.length = 0;
   playSound.mockClear();
@@ -453,5 +460,158 @@ describe("ChatApp on a computer", () => {
     // The saved message takes the place of the one shown while sending.
     await waitFor(() => expect(document.querySelector('img[src="https://storage.test/small.jpg"]')).toBeTruthy());
     expect(document.querySelector('img[src="blob:camera"]')).toBeNull();
+  });
+});
+
+describe("ChatApp and the AI to chat with", () => {
+  const aiChat = {
+    ...conversation("ai", COMPANION_ID, COMPANION_NAME, 0),
+    otherUser: { id: COMPANION_ID, username: COMPANION_USERNAME, displayName: COMPANION_NAME, avatarUrl: COMPANION_AVATAR },
+  };
+  const offer = () => screen.findByRole("button", { name: /Chat with មិត្ត AI/ });
+  const startButton = "I'm 18 or older, start chatting";
+
+  const chats = (list: object[], companionReady: boolean) => {
+    replies["GET /api/conversations"] = () => json(list, { companionReady });
+  };
+
+  beforeEach(() => {
+    setScreen("phone");
+    replies["GET /api/conversations/ai/messages"] = () =>
+      json([{ id: "a1", sender: "other", senderId: COMPANION_ID, text: "Hello from the AI", createdAt: "2026-12-20T08:00:00.000Z", status: "read" }], { hasMore: false, pinned: [] });
+  });
+
+  it("is there for somebody without chats, and says it is coming soon", async () => {
+    chats([], false);
+    render(<ChatApp />);
+
+    expect((await offer()).textContent).toContain("Coming soon");
+    await userEvent.click(await offer());
+
+    const dialog = await screen.findByRole("dialog", { name: COMPANION_NAME });
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Coming soon" }).disabled).toBe(true);
+    expect(requests.filter((request) => request.includes("companion"))).toEqual([]);
+  });
+
+  it("opens its chat after the introduction", async () => {
+    chats([], true);
+    replies["POST /api/companion"] = () => json(aiChat);
+    render(<ChatApp />);
+
+    await userEvent.click(await offer());
+    await userEvent.click(await screen.findByRole("button", { name: startButton }));
+
+    await waitFor(() => expect(messageBoxes()).toHaveLength(1));
+    expect(JSON.parse(String(bodies.get("POST /api/companion")))).toEqual({ adult: true, language: "en" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: COMPANION_NAME })).toBeTruthy();
+  });
+
+  it("shows why it couldn't start", async () => {
+    chats([], true);
+    replies["POST /api/companion"] = () => new Response(JSON.stringify({ success: false, message: "The AI can't answer yet. Coming soon." }), { status: 503 });
+    render(<ChatApp />);
+
+    await userEvent.click(await offer());
+    await userEvent.click(await screen.findByRole("button", { name: startButton }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("The AI can't answer yet. Coming soon.");
+    expect(messageBoxes()).toHaveLength(0);
+  });
+
+  it("goes straight to the chat when there is one already", async () => {
+    chats([conversation("c1", DARA, "Dara", 0), aiChat], true);
+    render(<ChatApp />);
+    await chatRow("Dara");
+
+    await userEvent.click(screen.getByRole("button", { name: "New message" }));
+    await userEvent.click(await offer());
+
+    await waitFor(() => expect(messageBoxes()).toHaveLength(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: COMPANION_NAME })).toBeTruthy();
+    expect(requests).not.toContain("POST /api/companion");
+  });
+
+  const openAi = async () => {
+    chats([conversation("c1", DARA, "Dara", 0), aiChat], true);
+    render(<ChatApp />);
+    await userEvent.click(await chatRow(COMPANION_NAME));
+    // In the chat, not only its preview in the list.
+    await screen.findAllByRole("button", { name: "Message options" });
+  };
+
+  it("always says it is an AI, and only offers what it can do", async () => {
+    await openAi();
+
+    expect(screen.getByText("AI · not a person")).toBeTruthy();
+    for (const name of ["Start a call", "Start a video call", "Attach file", "Send location", "Record voice message"]) {
+      expect(screen.queryByRole("button", { name }), name).toBeNull();
+    }
+    expect(screen.getByRole("button", { name: "Stickers and GIFs" })).toBeTruthy();
+  });
+
+  it("leaves chats with people as they were", async () => {
+    chats([conversation("c1", DARA, "Dara", 0), aiChat], true);
+    render(<ChatApp />);
+    await userEvent.click(await chatRow("Dara"));
+
+    expect(screen.queryByText("AI · not a person")).toBeNull();
+    for (const name of ["Start a call", "Attach file", "Send location", "Record voice message"]) {
+      expect(screen.getByRole("button", { name }), name).toBeTruthy();
+    }
+  });
+
+  it("isn't offered when a message is forwarded: it can't take one", async () => {
+    await openAi();
+    await userEvent.click(screen.getAllByRole("button", { name: "Message options" })[0]);
+    await userEvent.click(await screen.findByText("Forward"));
+
+    const dialog = await screen.findByRole("dialog", { name: "Forward message" });
+    expect(within(dialog).getByText("Dara")).toBeTruthy();
+    expect(within(dialog).queryByText(COMPANION_NAME)).toBeNull();
+  });
+
+  describe("typing…", () => {
+    const typingShown = () => screen.queryByText("typing...") !== null;
+    const aiTypes = async () => {
+      await waitFor(() => expect(realtime.typing).toBeTruthy());
+      act(() => realtime.typing!(true));
+      expect(typingShown()).toBe(true);
+    };
+
+    it("ends when the answer is there", async () => {
+      await openAi();
+      await waitFor(() => expect(realtime.open.has("ai")).toBe(true));
+      await aiTypes();
+
+      act(() => {
+        realtime.open.get("ai")!({
+          id: "a2",
+          conversation_id: "ai",
+          sender_id: COMPANION_ID,
+          content: "How are you?",
+          image_url: null,
+          status: "sent",
+          created_at: "2026-12-20T08:01:00.000Z",
+        });
+      });
+
+      await screen.findAllByText("How are you?");
+      await waitFor(() => expect(typingShown()).toBe(false));
+    });
+
+    it("ends by itself when nothing more is heard", async () => {
+      await openAi();
+      await waitFor(() => expect(realtime.typing).toBeTruthy());
+
+      vi.useFakeTimers();
+      act(() => realtime.typing!(true));
+      act(() => void vi.advanceTimersByTime(59_000));
+      expect(typingShown()).toBe(true);
+      act(() => void vi.advanceTimersByTime(2_000));
+      expect(typingShown()).toBe(false);
+      vi.useRealTimers();
+    });
   });
 });

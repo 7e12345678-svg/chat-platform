@@ -99,6 +99,8 @@ export interface MessageComposerProps {
   onSendLocation?: (location: MessageLocation) => Promise<string | null>;
   /** Create a poll (groups). Resolves to an error or null. */
   onCreatePoll?: (input: PollInput) => Promise<string | null>;
+  /** Photos and files can be attached (default). */
+  canAttach?: boolean;
 }
 
 /* ============================================================
@@ -182,6 +184,7 @@ export function MessageComposer({
   onSendGif,
   onSendLocation,
   onCreatePoll,
+  canAttach = true,
 }: MessageComposerProps) {
   const [showStickers, setShowStickers] = useState(false);
   const [showPollDialog, setShowPollDialog] = useState(false);
@@ -794,39 +797,43 @@ export function MessageComposer({
          * ATTACHMENT BUTTON
          * ---------------------------------------------------- */}
 
-        <button
-          type="button"
-          aria-label={t("Attach file")}
-          title={t("Attach file")}
-          onClick={() => fileInputRef.current?.click()}
-          className="
-            flex
-            h-10
-            w-10
-            shrink-0
-            items-center
-            justify-center
-            rounded-xl
-            text-xl
-            text-(--text-secondary)
-            transition-all
-            duration-150
-            hover:scale-105
-            hover:bg-(--surface-hover)
-            hover:text-(--text-primary)
-            active:scale-95
-          "
-        >
-          <Paperclip aria-hidden="true" size={22} />
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={ATTACHMENT_ACCEPT}
-          aria-label={t("Attach image")}
-          className="sr-only"
-          onChange={handleFileChange}
-        />
+        {canAttach && (
+          <>
+            <button
+              type="button"
+              aria-label={t("Attach file")}
+              title={t("Attach file")}
+              onClick={() => fileInputRef.current?.click()}
+              className="
+                flex
+                h-10
+                w-10
+                shrink-0
+                items-center
+                justify-center
+                rounded-xl
+                text-xl
+                text-(--text-secondary)
+                transition-all
+                duration-150
+                hover:scale-105
+                hover:bg-(--surface-hover)
+                hover:text-(--text-primary)
+                active:scale-95
+              "
+            >
+              <Paperclip aria-hidden="true" size={22} />
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={ATTACHMENT_ACCEPT}
+              aria-label={t("Attach image")}
+              className="sr-only"
+              onChange={handleFileChange}
+            />
+          </>
+        )}
 
         {onCreatePoll && (
           <button

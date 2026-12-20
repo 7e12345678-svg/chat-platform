@@ -99,3 +99,45 @@ describe("ConversationList while the chats load", () => {
     expect(screen.queryByText("No conversations yet")).toBeNull();
   });
 });
+
+describe("ConversationList without chats", () => {
+  const renderEmpty = (extra: Partial<React.ComponentProps<typeof ConversationList>> = {}) =>
+    render(
+      <ConversationList
+        conversations={[]}
+        selectedConversationId=""
+        onSelectConversation={() => undefined}
+        unreadCounts={{}}
+        lastMessagePreviewByConversation={{}}
+        lastMessageTimeByConversation={{}}
+        onFindFriends={() => undefined}
+        {...extra}
+      />,
+    );
+  const companion = () => screen.queryByRole("button", { name: /Chat with មិត្ត AI/ });
+
+  it("offers the AI next to finding friends", () => {
+    const onOpen = vi.fn();
+    renderEmpty({ companion: { ready: true, onOpen } });
+
+    expect(screen.getByRole("button", { name: "Find friends" })).toBeTruthy();
+    expect(companion()!.textContent).not.toContain("Coming soon");
+    fireEvent.click(companion()!);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when the AI can't answer yet", () => {
+    renderEmpty({ companion: { ready: false, onOpen: vi.fn() } });
+    expect(companion()!.textContent).toContain("Coming soon");
+  });
+
+  it("doesn't offer it as a search result, or before the chats are loaded", () => {
+    const { unmount } = renderEmpty({ companion: { ready: true, onOpen: vi.fn() } });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "dara" } });
+    expect(companion()).toBeNull();
+    unmount();
+
+    renderEmpty({ companion: { ready: true, onOpen: vi.fn() }, isLoading: true });
+    expect(companion()).toBeNull();
+  });
+});
