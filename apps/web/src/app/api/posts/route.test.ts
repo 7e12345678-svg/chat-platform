@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetDuePostsTimer } from "@/lib/post-publishing";
 import { resetRateLimits } from "@/lib/rate-limit";
 import { createFakeSupabase, filterValue, type FakeQuery } from "@/test/fakeSupabase";
 
@@ -13,6 +14,8 @@ vi.mock("@/lib/supabase/server", () => ({ createSupabaseAdminClient: mockAdminCl
 import { DELETE as DELETE_COMMENT } from "./[postId]/comments/[commentId]/route";
 import { GET as GET_COMMENTS, POST as COMMENT } from "./[postId]/comments/route";
 import { POST as LIKE } from "./[postId]/like/route";
+import { POST as SAVE } from "./[postId]/save/route";
+import { POST as VIEW } from "./[postId]/view/route";
 import { DELETE, PATCH } from "./[postId]/route";
 import { GET, POST } from "./route";
 import { POST as UPLOADS } from "./uploads/route";
@@ -32,14 +35,28 @@ interface Setup {
   comment?: Record<string, unknown> | null;
   friends?: string[];
   blocked?: string[];
+  following?: string[];
+  saved?: string[];
+  viewError?: { message: string; code?: string } | null;
+  /** Scheduled posts whose time has come (notify_pending). */
+  due?: Record<string, unknown>[];
 }
 
-const profileRow = (id: string) => ({ id, username: `u${id[0]}`, display_name: `User ${id[0]}`, avatar_url: null });
+const profileRow = (id: string) => ({ id, username: `user${id[0]}`, display_name: `User ${id[0]}`, avatar_url: null });
 
 let removed: string[][];
 let fileBytes: Record<string, number[] | null>;
 
-function useDatabase({ post = null, comment = null, friends = [FRIEND], blocked = [] }: Setup = {}) {
+function useDatabase({
+  post = null,
+  comment = null,
+  friends = [FRIEND],
+  blocked = [],
+  following = [],
+  saved = [],
+  viewError = null,
+  due = [],
+}: Setup = {}) {
   const postRow = post
     ? {
         id: POST_ID,
@@ -49,7 +66,7 @@ function useDatabase({ post = null, comment = null, friends = [FRIEND], blocked 
         visibility: "friends",
         like_count: 0,
         comment_count: 0,
-        created_at: "2026-12-20T10:00:00Z",
+        created_at: "2026-12-19T10:00:00Z",
         edited_at: null,
         ...post,
       }
@@ -64,15 +81,44 @@ function useDatabase({ post = null, comment = null, friends = [FRIEND], blocked 
           data: query.columns === "blocked_id" ? blocked.map((id) => ({ blocked_id: id })) : [],
           error: null,
         };
-      case "profiles":
-        return { data: [ME, FRIEND, STRANGER].map(profileRow), error: null };
+      case "profiles": {
+        const rows = [ME, FRIEND, STRANGER].map(profileRow);
+        const usernames = filterValue(query, "in", "username") as string[] | undefined;
+        return { data: usernames ? rows.filter((row) => usernames.includes(row.username)) : rows, error: null };
+      }
+      case "follows":
+        return { data: following.map((id) => ({ followee_id: id })), error: null };
+      case "saved_posts":
+        if (query.operation !== "select") return { data: null, error: null };
+        return {
+          data: query.columns === "post_id" ? saved.map((id) => ({ post_id: id })) : saved.map((id) => ({ post_id: id, created_at: "2026-12-20T13:00:00Z" })),
+          error: null,
+        };
+      case "post_views":
+        return { data: null, error: viewError };
       case "posts":
         if (query.operation === "insert") {
-          return { data: { ...(query.payload as object), id: POST_ID, like_count: 0, comment_count: 0, created_at: "2026-12-20T11:00:00Z", edited_at: null }, error: null };
+          return {
+            data: {
+              created_at: "2026-12-19T11:00:00Z",
+              ...(query.payload as object),
+              id: POST_ID,
+              like_count: 0,
+              comment_count: 0,
+              edited_at: null,
+            },
+            error: null,
+          };
+        }
+        if (filterValue(query, "eq", "notify_pending") === true) {
+          // notifyDuePosts: the due list, then the claimed rows.
+          return { data: query.operation === "update" ? due : due.map((row) => ({ id: row.id })), error: null };
         }
         if (query.operation === "update") return { data: { ...postRow, ...(query.payload as object) }, error: null };
         if (query.operation === "delete") return { data: null, error: null };
-        if (query.columns === "like_count") return { data: { like_count: 7 }, error: null };
+        if (query.columns?.startsWith("like_count")) {
+          return { data: { like_count: 7, reaction_counts: { "❤️": 5, "😂": 2, "😮": 0 } }, error: null };
+        }
         if (query.single === "maybeSingle") return { data: postRow, error: null };
         return { data: postRow ? [postRow] : [], error: null };
       case "post_likes":
@@ -119,6 +165,8 @@ const params = { params: Promise.resolve({ postId: POST_ID }) };
 
 beforeEach(() => {
   resetRateLimits();
+  // Due-post checks are tested on their own below.
+  resetDuePostsTimer(Date.now());
   removed = [];
   fileBytes = {};
   mockRequireUser.mockResolvedValue({ id: ME });
@@ -170,6 +218,55 @@ describe("GET /api/posts", () => {
     expect(fake.calls.some((call) => call.table === "posts")).toBe(false);
   });
 
+  it("home feed: public posts of people I follow too", async () => {
+    const fake = useDatabase({ following: [STRANGER] });
+    await GET(new Request("http://localhost/api/posts"));
+
+    const query = fake.calls.find((call) => call.table === "posts")!;
+    expect(filterValue(query, "or", "")).toBe(
+      `user_id.in.(${ME},${FRIEND}),and(user_id.in.(${STRANGER}),visibility.eq.public)`,
+    );
+  });
+
+  it("reels: public or friends' reels, nobody blocked", async () => {
+    const fake = useDatabase({ blocked: [STRANGER] });
+    const response = await GET(new Request("http://localhost/api/posts?feed=reels"));
+
+    expect(response.status).toBe(200);
+    const query = fake.calls.find((call) => call.table === "posts")!;
+    expect(filterValue(query, "eq", "is_reel")).toBe(true);
+    expect(filterValue(query, "or", "")).toBe(`visibility.eq.public,user_id.in.(${ME},${FRIEND})`);
+    expect(filterValue(query, "not:in", "user_id")).toBe(`(${STRANGER})`);
+  });
+
+  it("explore by hashtag", async () => {
+    const fake = useDatabase();
+    await GET(new Request("http://localhost/api/posts?feed=explore&tag=%23Angkor"));
+
+    const query = fake.calls.find((call) => call.table === "posts")!;
+    expect(filterValue(query, "contains", "hashtags")).toEqual(["angkor"]);
+    expect((await GET(new Request("http://localhost/api/posts?feed=explore&tag=a,b"))).status).toBe(400);
+    expect((await GET(new Request("http://localhost/api/posts?feed=nope"))).status).toBe(400);
+  });
+
+  it("searches captions, wildcards matched literally", async () => {
+    const fake = useDatabase();
+    await GET(new Request(`http://localhost/api/posts?feed=explore&q=${encodeURIComponent(" 50%_off ")}`));
+
+    const query = fake.calls.find((call) => call.table === "posts")!;
+    expect(filterValue(query, "ilike", "caption")).toBe("%50\\%\\_off%");
+  });
+
+  it("saved posts: only ones I can still see", async () => {
+    useDatabase({ post: { user_id: STRANGER }, saved: [POST_ID] });
+    const hidden = await (await GET(new Request("http://localhost/api/posts?feed=saved"))).json();
+    expect(hidden.data.posts).toEqual([]);
+
+    useDatabase({ post: {}, saved: [POST_ID] });
+    const visible = await (await GET(new Request("http://localhost/api/posts?feed=saved"))).json();
+    expect(visible.data.posts[0]).toMatchObject({ id: POST_ID, saved: true });
+  });
+
   it("pages with a cursor", async () => {
     const fake = useDatabase();
     await GET(new Request("http://localhost/api/posts?before=2026-12-19T00:00:00.000Z"));
@@ -217,6 +314,38 @@ describe("POST /api/posts", () => {
       caption: "first post",
       visibility: "public",
       media: [],
+    });
+  });
+
+  it("saves hashtags and tells people mentioned", async () => {
+    const fake = useDatabase();
+    await POST(json({ caption: "Sunset #Angkor #angkor #trip with @user2", visibility: "public" }));
+
+    expect(fake.calls.find((call) => call.table === "posts" && call.operation === "insert")?.payload).toMatchObject({
+      hashtags: ["angkor", "trip"],
+      is_reel: false,
+    });
+    expect(fake.calls.find((call) => call.table === "activity_notifications" && call.operation === "insert")?.payload).toEqual([
+      expect.objectContaining({ user_id: FRIEND, actor_id: ME, kind: "mention", post_id: POST_ID }),
+    ]);
+  });
+
+  it("a reel is one short video", async () => {
+    const video = `${ME}/${FILE}.mp4`;
+    fileBytes[video] = MP4;
+    useDatabase();
+
+    expect((await POST(json({ isReel: true, media: [{ path: video, duration: 120 }] }))).status).toBe(400);
+
+    fileBytes[photo] = JPEG;
+    expect((await POST(json({ isReel: true, media: [{ path: photo }] }))).status).toBe(400);
+
+    const fake = useDatabase();
+    const response = await POST(json({ isReel: true, media: [{ path: video, duration: 30 }] }));
+
+    expect(response.status).toBe(201);
+    expect(fake.calls.find((call) => call.table === "posts" && call.operation === "insert")?.payload).toMatchObject({
+      is_reel: true,
     });
   });
 
@@ -296,17 +425,85 @@ describe("PATCH / DELETE /api/posts/[postId]", () => {
 });
 
 describe("likes and comments", () => {
-  it("likes a post I can see and returns the count", async () => {
+  it("reacts to a post I can see and returns the counts", async () => {
     const fake = useDatabase({ post: {} });
-    const response = await LIKE(json({ liked: true }), params);
+    const response = await LIKE(json({ reaction: "😂" }), params);
 
-    expect(await response.json()).toEqual({ success: true, data: { liked: true, likeCount: 7 } });
-    expect(fake.calls.find((call) => call.table === "post_likes")?.payload).toEqual({ post_id: POST_ID, user_id: ME });
+    expect(await response.json()).toEqual({
+      success: true,
+      data: {
+        reaction: "😂",
+        likeCount: 7,
+        reactions: [
+          { emoji: "❤️", count: 5 },
+          { emoji: "😂", count: 2 },
+        ],
+      },
+    });
+    expect(fake.calls.find((call) => call.table === "post_likes")?.payload).toEqual({
+      post_id: POST_ID,
+      user_id: ME,
+      reaction: "😂",
+    });
+
+    // The author is told; an older notice from me is replaced.
+    const notices = fake.calls.filter((call) => call.table === "activity_notifications");
+    expect(notices.map((call) => call.operation)).toEqual(["delete", "insert"]);
+    expect(notices[1].payload).toEqual([
+      expect.objectContaining({ user_id: FRIEND, actor_id: ME, kind: "post_reaction", reaction: "😂" }),
+    ]);
   });
 
-  it("can't like a friends-only post of a stranger", async () => {
+  it("takes a reaction back, with its notice", async () => {
+    const fake = useDatabase({ post: {} });
+    const response = await LIKE(json({ reaction: null }), params);
+
+    expect((await response.json()).data.reaction).toBeNull();
+    expect(fake.calls.find((call) => call.table === "post_likes")?.operation).toBe("delete");
+    const notice = fake.calls.find((call) => call.table === "activity_notifications")!;
+    expect(notice.operation).toBe("delete");
+    expect(filterValue(notice, "eq", "user_id")).toBe(FRIEND);
+  });
+
+  it("no notice for reacting to my own post; unknown emoji refused", async () => {
+    const fake = useDatabase({ post: { user_id: ME } });
+    expect((await LIKE(json({ reaction: "❤️" }), params)).status).toBe(200);
+    expect(fake.calls.some((call) => call.table === "activity_notifications")).toBe(false);
+    expect((await LIKE(json({ reaction: "🍕" }), params)).status).toBe(400);
+    expect((await LIKE(json({ liked: true }), params)).status).toBe(400);
+  });
+
+  it("can't react to a friends-only post of a stranger", async () => {
     useDatabase({ post: { user_id: STRANGER } });
-    expect((await LIKE(json({ liked: true }), params)).status).toBe(404);
+    expect((await LIKE(json({ reaction: "❤️" }), params)).status).toBe(404);
+  });
+
+  it("a reply notifies the comment's author and the post's author", async () => {
+    const fake = useDatabase({ post: {}, comment: { id: COMMENT_ID, user_id: STRANGER, parent_id: null } });
+    const response = await COMMENT(json({ content: "agreed", parentId: COMMENT_ID }), params);
+
+    expect(response.status).toBe(201);
+    expect(fake.calls.find((call) => call.table === "post_comments" && call.operation === "insert")?.payload).toMatchObject({
+      parent_id: COMMENT_ID,
+    });
+    const inserts = fake.calls.filter((call) => call.table === "activity_notifications" && call.operation === "insert");
+    expect(inserts.map((call) => (call.payload as { user_id: string; kind: string }[])[0])).toEqual([
+      expect.objectContaining({ user_id: STRANGER, kind: "comment_reply" }),
+      expect.objectContaining({ user_id: FRIEND, kind: "post_comment" }),
+    ]);
+  });
+
+  it("a reply to a reply stays under the first comment", async () => {
+    const TOP = "77777777-7777-4777-8777-777777777777";
+    const fake = useDatabase({ post: {}, comment: { id: COMMENT_ID, user_id: STRANGER, parent_id: TOP } });
+    await COMMENT(json({ content: "me too", parentId: COMMENT_ID }), params);
+
+    expect(fake.calls.find((call) => call.table === "post_comments" && call.operation === "insert")?.payload).toMatchObject({
+      parent_id: TOP,
+    });
+
+    useDatabase({ post: {}, comment: null });
+    expect((await COMMENT(json({ content: "hi", parentId: COMMENT_ID }), params)).status).toBe(404);
   });
 
   it("comments, and lists comments", async () => {
@@ -327,5 +524,137 @@ describe("likes and comments", () => {
 
     useDatabase({ post: { user_id: ME }, comment: { id: COMMENT_ID, user_id: STRANGER } });
     expect((await DELETE_COMMENT(new Request("http://localhost"), commentParams)).status).toBe(200);
+  });
+});
+
+describe("views and saves", () => {
+  it("counts a view once, never my own", async () => {
+    let fake = useDatabase({ post: {} });
+    expect((await VIEW(new Request("http://localhost", { method: "POST" }), params)).status).toBe(200);
+    expect(fake.calls.find((call) => call.table === "post_views")?.payload).toEqual({ post_id: POST_ID, user_id: ME });
+
+    useDatabase({ post: {}, viewError: { message: "duplicate", code: "23505" } });
+    expect((await VIEW(new Request("http://localhost", { method: "POST" }), params)).status).toBe(200);
+
+    fake = useDatabase({ post: { user_id: ME } });
+    await VIEW(new Request("http://localhost", { method: "POST" }), params);
+    expect(fake.calls.some((call) => call.table === "post_views")).toBe(false);
+
+    useDatabase({ post: { user_id: STRANGER } });
+    expect((await VIEW(new Request("http://localhost", { method: "POST" }), params)).status).toBe(404);
+  });
+
+  it("saves and unsaves a post", async () => {
+    let fake = useDatabase({ post: {} });
+    const response = await SAVE(json({ saved: true }), params);
+
+    expect(await response.json()).toEqual({ success: true, data: { saved: true } });
+    expect(fake.calls.find((call) => call.table === "saved_posts")).toMatchObject({
+      operation: "upsert",
+      payload: { user_id: ME, post_id: POST_ID },
+    });
+
+    fake = useDatabase({ post: {} });
+    await SAVE(json({ saved: false }), params);
+    expect(fake.calls.find((call) => call.table === "saved_posts")?.operation).toBe("delete");
+
+    useDatabase({ post: { user_id: STRANGER } });
+    expect((await SAVE(json({ saved: true }), params)).status).toBe(404);
+    expect((await SAVE(json({}), params)).status).toBe(400);
+  });
+});
+
+describe("drafts and scheduled posts", () => {
+  const inAnHour = () => new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const mentionNotices = (fake: ReturnType<typeof useDatabase>) =>
+    fake.calls.filter((call) => call.table === "activity_notifications" && call.operation === "insert");
+
+  it("saves a draft: hidden, nobody told yet", async () => {
+    const fake = useDatabase();
+    const response = await POST(json({ caption: "later @user2", publish: "draft" }));
+    const body = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(body.data).toMatchObject({ isDraft: true, scheduledFor: null });
+    expect(fake.calls.find((call) => call.table === "posts" && call.operation === "insert")?.payload).toMatchObject({
+      is_draft: true,
+    });
+    expect(mentionNotices(fake)).toEqual([]);
+  });
+
+  it("schedules a post for later", async () => {
+    const when = inAnHour();
+    const fake = useDatabase();
+    const body = await (await POST(json({ caption: "soon @user2", publish: "schedule", scheduledAt: when }))).json();
+
+    expect(body.data).toMatchObject({ isDraft: false, scheduledFor: when });
+    expect(fake.calls.find((call) => call.table === "posts" && call.operation === "insert")?.payload).toMatchObject({
+      is_draft: false,
+      created_at: when,
+      notify_pending: true,
+    });
+    expect(mentionNotices(fake)).toEqual([]);
+
+    const tooSoon = await POST(json({ caption: "x", publish: "schedule", scheduledAt: new Date(Date.now() + 60_000).toISOString() }));
+    expect(tooSoon.status).toBe(400);
+  });
+
+  it("feeds show shared posts only; drafts have their own feed", async () => {
+    let fake = useDatabase();
+    await GET(new Request("http://localhost/api/posts"));
+    let query = fake.calls.find((call) => call.table === "posts" && call.columns?.startsWith("id, user_id"))!;
+    expect(filterValue(query, "eq", "is_draft")).toBe(false);
+    expect(Date.parse(String(filterValue(query, "lte", "created_at")))).toBeLessThanOrEqual(Date.now());
+
+    fake = useDatabase();
+    expect((await GET(new Request("http://localhost/api/posts?feed=drafts"))).status).toBe(200);
+    query = fake.calls.find((call) => call.table === "posts" && call.columns?.startsWith("id, user_id"))!;
+    expect(filterValue(query, "eq", "user_id")).toBe(ME);
+    expect(String(filterValue(query, "or", ""))).toMatch(/^is_draft\.eq\.true,created_at\.gt\./);
+  });
+
+  it("other people's drafts and scheduled posts look missing", async () => {
+    useDatabase({ post: { is_draft: true } });
+    expect((await LIKE(json({ reaction: "❤️" }), params)).status).toBe(404);
+
+    useDatabase({ post: { created_at: inAnHour() } });
+    expect((await LIKE(json({ reaction: "❤️" }), params)).status).toBe(404);
+  });
+
+  it("shares a draft now and tells the people mentioned", async () => {
+    const fake = useDatabase({ post: { user_id: ME, is_draft: true, caption: "hey @user2", visibility: "public" } });
+    const response = await PATCH(json({ publish: "now" }, "PATCH"), params);
+
+    expect(response.status).toBe(200);
+    const update = fake.calls.find((call) => call.table === "posts" && call.operation === "update")!;
+    expect(update.payload).toMatchObject({ is_draft: false, notify_pending: false });
+    expect(Date.now() - Date.parse((update.payload as { created_at: string }).created_at)).toBeLessThan(5000);
+    expect((mentionNotices(fake)[0].payload as { user_id: string }[])[0]).toMatchObject({ user_id: FRIEND, kind: "mention" });
+  });
+
+  it("publishing options are for unpublished posts only", async () => {
+    useDatabase({ post: { user_id: ME } });
+    expect((await PATCH(json({ publish: "now" }, "PATCH"), params)).status).toBe(400);
+
+    useDatabase({ post: { user_id: ME, is_draft: true } });
+    expect((await PATCH(json({ publish: "schedule" }, "PATCH"), params)).status).toBe(400);
+  });
+
+  it("when a scheduled post's time comes, its mentions are sent once", async () => {
+    const due = [{ ...{ id: POST_ID, user_id: ME, caption: "now live @user2", visibility: "public", media: [] }, is_draft: false, created_at: "2026-12-19T09:00:00Z" }];
+    const fake = useDatabase({ due });
+    resetDuePostsTimer();
+
+    await GET(new Request("http://localhost/api/posts"));
+
+    const claim = fake.calls.find((call) => call.table === "posts" && call.operation === "update")!;
+    expect(claim.payload).toEqual({ notify_pending: false });
+    expect(filterValue(claim, "in", "id")).toEqual([POST_ID]);
+    expect((mentionNotices(fake)[0].payload as { user_id: string }[])[0]).toMatchObject({ user_id: FRIEND, kind: "mention" });
+
+    // Within 30 s: not checked again.
+    const again = useDatabase({ due });
+    await GET(new Request("http://localhost/api/posts"));
+    expect(again.calls.some((call) => call.operation === "update")).toBe(false);
   });
 });

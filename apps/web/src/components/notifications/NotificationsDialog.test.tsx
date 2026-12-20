@@ -43,6 +43,36 @@ describe("NotificationsDialog", () => {
     expect(screen.getByText("You’re all caught up.")).toBeTruthy();
   });
 
+  it("shows feed activity and opens it", () => {
+    const onOpenActivity = vi.fn();
+    const base = { actor: sok, commentId: null, thumbnailUrl: null, preview: null, createdAt: new Date().toISOString() };
+
+    render(
+      <NotificationsDialog
+        open
+        onClose={vi.fn()}
+        incomingRequests={[]}
+        unreadConversations={[]}
+        onOpenConversation={vi.fn()}
+        onFriendsChanged={vi.fn()}
+        activity={[
+          { ...base, id: "a1", kind: "post_reaction", postId: "p1", reaction: "😂", read: false, thumbnailUrl: "https://img.test/t.jpg" },
+          { ...base, id: "a2", kind: "comment_reply", postId: "p1", reaction: null, read: true, preview: "Same here" },
+          { ...base, id: "a3", kind: "follow", postId: null, reaction: null, read: true },
+        ]}
+        onOpenActivity={onOpenActivity}
+      />,
+    );
+
+    expect(screen.getByText("Activity")).toBeTruthy();
+    expect(screen.getByText("reacted 😂 to your post")).toBeTruthy();
+    expect(screen.getByText(": Same here")).toBeTruthy();
+    expect(screen.getAllByLabelText("Unread")).toHaveLength(1);
+
+    fireEvent.click(screen.getByText("started following you"));
+    expect(onOpenActivity).toHaveBeenCalledWith(expect.objectContaining({ id: "a3", kind: "follow" }));
+  });
+
   it("opens an unread conversation", () => {
     const onOpenConversation = vi.fn();
 

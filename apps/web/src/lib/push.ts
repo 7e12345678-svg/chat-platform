@@ -22,7 +22,7 @@ export interface PushPayload {
   tag?: string;
   url: string;
   conversationId?: string;
-  kind: "message" | "call" | "friend";
+  kind: "message" | "call" | "friend" | "activity";
 }
 
 /**

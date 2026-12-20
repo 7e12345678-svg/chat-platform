@@ -1,6 +1,12 @@
+import { t } from "@/lib/i18n";
 import type { Message } from "@/components/layout/ChatArea";
 import { readCallInfo } from "@/lib/calls/call-info";
 import { stripFormatting } from "@/lib/chat/format";
+
+/** The text is only a link to a post (/?post=<id>), as Share sends it. */
+export function isSharedPostText(text: string): boolean {
+  return /^https?:\/\/[^\s/?#]+\/\?post=[0-9a-f-]{36}$/i.test(text.trim());
+}
 
 /** One-line text for previews, replies and notifications. */
 export function describeMessageForPreview(message: Message): string {
@@ -9,7 +15,7 @@ export function describeMessageForPreview(message: Message): string {
   }
 
   if (message.text) {
-    return stripFormatting(message.text);
+    return isSharedPostText(message.text) ? `↗ ${t("Shared a post")}` : stripFormatting(message.text);
   }
 
   if (message.sticker) {

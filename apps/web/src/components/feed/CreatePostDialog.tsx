@@ -2,17 +2,19 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { PhotoEditor } from "@/components/media/PhotoEditor";
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
 import {
   MAX_CAPTION_LENGTH,
   MAX_POST_MEDIA,
+  MAX_REEL_SECONDS,
   POST_MEDIA_ACCEPT,
   validatePostFile,
   type ApiPost,
   type PostVisibility,
 } from "@/lib/posts-shared";
-import { apiRequest, readMediaSize, uploadToSignedUrl } from "@/lib/posts-client";
+import { apiRequest, capturePoster, readMediaSize, toLocalInputValue, uploadToSignedUrl } from "@/lib/posts-client";
 import { getInitial, type Profile } from "@/lib/profiles/profile";
 
 export interface CreatePostDialogProps {
@@ -20,9 +22,23 @@ export interface CreatePostDialogProps {
   me: Profile | null;
   /** Open the file picker right away (the "Photo/video" button). */
   pickOnOpen?: boolean;
+  /** Start as a reel (one short video). */
+  reel?: boolean;
   onClose: () => void;
   onCreated: (post: ApiPost) => void;
 }
+
+type PublishMode = "now" | "draft" | "schedule";
+
+/** An hour from now, on a 5-minute mark. */
+function defaultScheduleTime(): string {
+  const date = new Date(Date.now() + 60 * 60 * 1000);
+  date.setMinutes(Math.ceil(date.getMinutes() / 5) * 5, 0, 0);
+  return toLocalInputValue(date);
+}
+
+/** Photos the editor can change (not GIFs: they would stop moving). */
+const isEditablePhoto = (file: File) => file.type.startsWith("image/") && file.type !== "image/gif";
 
 interface Upload {
   path: string;
@@ -37,17 +53,32 @@ export function CreatePostDialog(props: CreatePostDialogProps) {
   return <CreatePostContent {...props} />;
 }
 
-function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDialogProps) {
+function CreatePostContent({ me, pickOnOpen, reel = false, onClose, onCreated }: CreatePostDialogProps) {
+  const [isReel, setIsReel] = useState(reel);
   const [caption, setCaption] = useState("");
   const [visibility, setVisibility] = useState<PostVisibility>("friends");
   const [files, setFiles] = useState<File[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<PublishMode>("now");
+  const [scheduleAt, setScheduleAt] = useState(defaultScheduleTime);
+  const [showOptions, setShowOptions] = useState(false);
+  const [earliest] = useState(() => toLocalInputValue(new Date(Date.now() + 5 * 60 * 1000)));
+  const [editing, setEditing] = useState<number | null>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const busy = progress !== null;
   const previews = useMemo(() => files.map((file) => URL.createObjectURL(file)), [files]);
-  const canShare = (caption.trim().length > 0 || files.length > 0) && !busy;
+  const hasContent = caption.trim().length > 0 || files.length > 0;
+  const canShare = (isReel ? files.length === 1 : hasContent) && !busy;
+
+  /** Closing with something written: offer to keep it as a draft. */
+  const requestClose = () => {
+    if (busy) return;
+    if (hasContent && canShare) setConfirmClose(true);
+    else onClose();
+  };
 
   useEffect(() => {
     return () => previews.forEach((url) => URL.revokeObjectURL(url));
@@ -73,6 +104,24 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
       }
     }
 
+    if (isReel) {
+      const video = picked.find((file) => file.type.startsWith("video/"));
+
+      if (!video) {
+        setError(t("A reel is one video"));
+        return;
+      }
+
+      void readMediaSize(video).then((info) => {
+        if ((info?.duration ?? 0) > MAX_REEL_SECONDS + 1) {
+          setError(t("Reels can be at most {n} seconds", { n: MAX_REEL_SECONDS }));
+        } else {
+          setFiles([video]);
+        }
+      });
+      return;
+    }
+
     if (files.length + picked.length > MAX_POST_MEDIA) {
       setError(t("At most {n} photos or videos", { n: MAX_POST_MEDIA }));
     }
@@ -80,11 +129,25 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
     setFiles((current) => [...current, ...picked].slice(0, MAX_POST_MEDIA));
   };
 
-  const share = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const share = async (event: React.FormEvent | null, publish: PublishMode = mode) => {
+    event?.preventDefault();
 
     if (!canShare) return;
 
+    let scheduledAt: string | undefined;
+
+    if (publish === "schedule") {
+      const time = new Date(scheduleAt);
+
+      if (Number.isNaN(time.getTime()) || time.getTime() < Date.now() + 5 * 60 * 1000) {
+        setError(t("Pick a time at least 5 minutes from now"));
+        return;
+      }
+
+      scheduledAt = time.toISOString();
+    }
+
+    setConfirmClose(false);
     setError(null);
     setProgress(0);
 
@@ -93,45 +156,64 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
       setProgress(null);
     };
 
-    let media: { path: string; width?: number; height?: number }[] = [];
+    let media: { path: string; width?: number; height?: number; duration?: number; posterPath?: string }[] = [];
 
     if (files.length > 0) {
+      // A still frame for each video, uploaded with it.
+      const [infos, posters] = await Promise.all([
+        Promise.all(files.map(readMediaSize)),
+        Promise.all(files.map((file) => (file.type.startsWith("video/") ? capturePoster(file) : Promise.resolve(null)))),
+      ]);
+      const posterFiles = posters.map((blob) => (blob ? new File([blob], "poster.jpg", { type: "image/jpeg" }) : null));
+      const all = [...files, ...posterFiles.filter((file): file is File => file !== null)];
+
       const prepared = await apiRequest<{ uploads: Upload[] }>(
         "/api/posts/uploads",
-        { method: "POST", body: JSON.stringify({ files: files.map((file) => ({ type: file.type, size: file.size })) }) },
+        { method: "POST", body: JSON.stringify({ files: all.map((file) => ({ type: file.type, size: file.size })) }) },
         "Could not start the upload",
       );
 
       if (!prepared.ok) return fail(prepared.message);
 
-      const total = files.reduce((sum, file) => sum + file.size, 0);
-      const loaded = files.map(() => 0);
+      const total = all.reduce((sum, file) => sum + file.size, 0);
+      const loaded = all.map(() => 0);
 
       try {
-        const sizes = await Promise.all(files.map(readMediaSize));
-
         await Promise.all(
-          files.map((file, index) =>
+          all.map((file, index) =>
             uploadToSignedUrl(prepared.data.uploads[index].signedUrl, file, (fraction) => {
               loaded[index] = fraction * file.size;
               setProgress(loaded.reduce((sum, value) => sum + value, 0) / total);
             }),
           ),
         );
-
-        media = prepared.data.uploads.map((upload, index) => ({
-          path: upload.path,
-          ...(sizes[index] ?? {}),
-        }));
       } catch (uploadError) {
         console.error("Upload failed:", uploadError);
         return fail(t("Upload failed. Check your connection and try again."));
       }
+
+      let nextPoster = files.length;
+
+      media = files.map((_, index) => ({
+        path: prepared.data.uploads[index].path,
+        ...(infos[index] ?? {}),
+        ...(posterFiles[index] ? { posterPath: prepared.data.uploads[nextPoster++].path } : {}),
+      }));
     }
 
     const created = await apiRequest<ApiPost>(
       "/api/posts",
-      { method: "POST", body: JSON.stringify({ caption: caption.trim(), visibility, media }) },
+      {
+        method: "POST",
+        body: JSON.stringify({
+          caption: caption.trim(),
+          visibility,
+          media,
+          isReel,
+          ...(publish === "now" ? {} : { publish }),
+          ...(scheduledAt ? { scheduledAt } : {}),
+        }),
+      },
       "Failed to share the post",
     );
 
@@ -145,7 +227,7 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
     <div
       className="fixed inset-0 z-60 flex items-center justify-center bg-black/70 p-4"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
     >
       <form
@@ -156,10 +238,32 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
         className="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-(--border) bg-(--surface) shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-(--border) px-4 py-3">
-          <h2 className="text-base font-semibold text-(--text-primary)">{t("Create post")}</h2>
+          <h2 className="text-base font-semibold text-(--text-primary)">{isReel ? t("Create reel") : t("Create post")}</h2>
+          <div role="tablist" aria-label={t("Post type")} className="ml-auto mr-2 flex gap-1 rounded-lg bg-(--background) p-0.5">
+            {[false, true].map((reelTab) => (
+              <button
+                key={String(reelTab)}
+                type="button"
+                role="tab"
+                aria-selected={isReel === reelTab}
+                disabled={busy}
+                onClick={() => {
+                  setIsReel(reelTab);
+                  setFiles([]);
+                  setError(null);
+                }}
+                className={[
+                  "rounded-md px-2.5 py-1 text-xs font-medium",
+                  isReel === reelTab ? "bg-(--primary) text-white" : "text-(--text-secondary) hover:bg-(--surface-hover)",
+                ].join(" ")}
+              >
+                {reelTab ? `🎬 ${t("Reel")}` : `📝 ${t("Post")}`}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={busy}
             aria-label={t("Close")}
             className="rounded-md px-2 py-1 text-(--text-muted) hover:bg-(--surface-hover)"
@@ -211,6 +315,16 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={previews[index]} alt={t("Photo {n}", { n: index + 1 })} className="h-full w-full object-cover" />
                   )}
+                  {!busy && isEditablePhoto(file) && (
+                    <button
+                      type="button"
+                      onClick={() => setEditing(index)}
+                      aria-label={t("Edit {name}", { name: file.name })}
+                      className="absolute bottom-1 right-1 flex h-7 items-center gap-1 rounded-full bg-black/70 px-2 text-[11px] font-medium text-white"
+                    >
+                      ✏️ {t("Edit")}
+                    </button>
+                  )}
                   {!busy && (
                     <button
                       type="button"
@@ -233,17 +347,21 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
               disabled={busy}
               className="flex aspect-[16/9] w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-(--border) text-sm text-(--text-secondary) hover:bg-(--surface-hover)"
             >
-              <span className="text-3xl">🖼️</span>
-              {t("Add photos or videos")}
-              <span className="text-xs text-(--text-muted)">{t("Up to 10 · photos 10 MB · videos 50 MB")}</span>
+              <span className="text-3xl">{isReel ? "🎬" : "🖼️"}</span>
+              {isReel ? t("Choose a video") : t("Add photos or videos")}
+              <span className="text-xs text-(--text-muted)">
+                {isReel
+                  ? t("One video · up to {n} seconds · 50 MB", { n: MAX_REEL_SECONDS })
+                  : t("Up to 10 · photos 10 MB · videos 50 MB")}
+              </span>
             </button>
           )}
 
           <input
             ref={inputRef}
             type="file"
-            multiple
-            accept={POST_MEDIA_ACCEPT}
+            multiple={!isReel}
+            accept={isReel ? "video/mp4,video/webm,video/quicktime" : POST_MEDIA_ACCEPT}
             aria-label={t("Photos or videos")}
             className="sr-only"
             onChange={(event) => {
@@ -272,8 +390,50 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
               <div className="h-full bg-(--primary) transition-all" style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} />
             </div>
           )}
+          {showOptions && !busy && (
+            <fieldset className="space-y-2 rounded-xl border border-(--border) p-3">
+              <legend className="px-1 text-xs font-medium text-(--text-muted)">{t("When to share")}</legend>
+              {(
+                [
+                  ["now", `🚀 ${t("Share now")}`],
+                  ["schedule", `🕒 ${t("Schedule for later")}`],
+                  ["draft", `📝 ${t("Save as draft")}`],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value} className="flex items-center gap-2 text-sm text-(--text-primary)">
+                  <input type="radio" name="publish" checked={mode === value} onChange={() => setMode(value)} className="accent-(--primary)" />
+                  {label}
+                </label>
+              ))}
+              {mode === "schedule" && (
+                <input
+                  type="datetime-local"
+                  value={scheduleAt}
+                  min={earliest}
+                  onChange={(event) => setScheduleAt(event.target.value)}
+                  aria-label={t("Share on")}
+                  className="w-full rounded-lg border border-(--border) bg-(--background) px-3 py-2 text-sm text-(--text-primary)"
+                />
+              )}
+            </fieldset>
+          )}
           <div className="flex items-center gap-2">
-            {files.length > 0 && files.length < MAX_POST_MEDIA && !busy && (
+            {!busy && (
+              <button
+                type="button"
+                onClick={() => setShowOptions((open) => !open)}
+                aria-expanded={showOptions}
+                aria-label={t("Draft or schedule")}
+                title={t("Draft or schedule")}
+                className={[
+                  "rounded-xl px-3 py-2 text-sm hover:bg-(--surface-hover)",
+                  mode === "now" ? "text-(--text-secondary)" : "text-(--primary)",
+                ].join(" ")}
+              >
+                🕒
+              </button>
+            )}
+            {!isReel && files.length > 0 && files.length < MAX_POST_MEDIA && !busy && (
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
@@ -291,11 +451,57 @@ function CreatePostContent({ me, pickOnOpen, onClose, onCreated }: CreatePostDia
                 ? files.length > 0
                   ? t("Uploading {n}%", { n: Math.round((progress ?? 0) * 100) })
                   : t("Posting…")
-                : t("Share")}
+                : mode === "draft"
+                  ? t("Save draft")
+                  : mode === "schedule"
+                    ? t("Schedule")
+                    : t("Share")}
             </button>
           </div>
         </div>
       </form>
+
+      {confirmClose && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={t("Save this as a draft?")}
+          className="absolute inset-0 z-10 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-xs space-y-3 rounded-2xl border border-(--border) bg-(--surface) p-4 text-center shadow-2xl">
+            <p className="text-sm font-semibold text-(--text-primary)">{t("Save this as a draft?")}</p>
+            <p className="text-xs text-(--text-secondary)">{t("You can finish and share it later from your profile.")}</p>
+            <button
+              type="button"
+              onClick={() => void share(null, "draft")}
+              className="w-full rounded-xl bg-(--primary) py-2 text-sm font-medium text-white"
+            >
+              {t("Save draft")}
+            </button>
+            <button type="button" onClick={onClose} className="w-full rounded-xl py-2 text-sm font-medium text-red-400 hover:bg-(--surface-hover)">
+              {t("Discard")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmClose(false)}
+              className="w-full rounded-xl py-2 text-sm text-(--text-secondary) hover:bg-(--surface-hover)"
+            >
+              {t("Keep editing")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {editing !== null && files[editing] && (
+        <PhotoEditor
+          file={files[editing]}
+          onCancel={() => setEditing(null)}
+          onDone={(edited) => {
+            setFiles((current) => current.map((file, index) => (index === editing ? edited : file)));
+            setEditing(null);
+          }}
+        />
+      )}
     </div>
   );
 }

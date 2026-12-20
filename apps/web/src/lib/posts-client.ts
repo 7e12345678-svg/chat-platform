@@ -62,11 +62,21 @@ export function uploadToSignedUrl(
   });
 }
 
-/** Natural size of a photo or video, or null if it can't be read. */
-export function readMediaSize(file: File): Promise<{ width: number; height: number } | null> {
+export interface MediaInfo {
+  width: number;
+  height: number;
+  /** Videos: seconds. */
+  duration?: number;
+}
+
+/** Natural size (and video length) of a file, or null if unreadable. */
+export function readMediaSize(file: File): Promise<MediaInfo | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
-    const done = (size: { width: number; height: number } | null) => {
+    let finished = false;
+    const done = (size: MediaInfo | null) => {
+      if (finished) return;
+      finished = true;
       URL.revokeObjectURL(url);
       resolve(size && size.width > 0 && size.height > 0 ? size : null);
     };
@@ -74,7 +84,12 @@ export function readMediaSize(file: File): Promise<{ width: number; height: numb
     if (file.type.startsWith("video/")) {
       const video = document.createElement("video");
       video.preload = "metadata";
-      video.onloadedmetadata = () => done({ width: video.videoWidth, height: video.videoHeight });
+      video.onloadedmetadata = () =>
+        done({
+          width: video.videoWidth,
+          height: video.videoHeight,
+          ...(Number.isFinite(video.duration) ? { duration: Math.round(video.duration * 10) / 10 } : {}),
+        });
       video.onerror = () => done(null);
       video.src = url;
     } else {
@@ -87,6 +102,62 @@ export function readMediaSize(file: File): Promise<{ width: number; height: numb
     // Never wait forever (some formats don't report a size).
     setTimeout(() => done(null), 5000);
   });
+}
+
+/**
+ * A still JPEG from early in a video (shown before it plays and
+ * in grids), or null when the browser can't draw it.
+ */
+export function capturePoster(file: File, maxSide = 720): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let finished = false;
+    const done = (blob: Blob | null) => {
+      if (finished) return;
+      finished = true;
+      URL.revokeObjectURL(url);
+      resolve(blob);
+    };
+
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.onloadeddata = () => {
+      video.currentTime = Math.min(0.5, (video.duration || 1) / 2);
+    };
+    video.onseeked = () => {
+      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const context = canvas.getContext("2d");
+
+      if (!context) return done(null);
+
+      try {
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => done(blob), "image/jpeg", 0.8);
+      } catch {
+        done(null);
+      }
+    };
+    video.onerror = () => done(null);
+    video.src = url;
+
+    setTimeout(() => done(null), 8000);
+  });
+}
+
+/** 999, 1.2K, 3.4M */
+export function formatCount(value: number): string {
+  if (value < 1000) return String(value);
+  if (value < 1_000_000) return `${Math.round(value / 100) / 10}K`.replace(".0K", "K");
+  return `${Math.round(value / 100_000) / 10}M`.replace(".0M", "M");
+}
+
+export function formatViews(count: number): string {
+  return count === 1 ? t("1 view") : t("{n} views", { n: formatCount(count) });
 }
 
 /** "Just now", "5m", "3h", "2d", then a date. */
@@ -124,4 +195,15 @@ export function formatComments(count: number): string {
 export function mediaAspect(width: number | null, height: number | null): number {
   if (!width || !height) return 1;
   return Math.min(1.91, Math.max(0.8, width / height));
+}
+
+/** When a scheduled post goes out: "Dec 21, 9:00 AM". */
+export function formatScheduled(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+/** "YYYY-MM-DDTHH:mm" in local time, for <input type="datetime-local">. */
+export function toLocalInputValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

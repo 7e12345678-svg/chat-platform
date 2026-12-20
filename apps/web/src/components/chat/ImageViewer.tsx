@@ -83,7 +83,7 @@ function ImageViewerContent({
       role="dialog"
       aria-modal="true"
       aria-label={t("Photo viewer")}
-      className="fixed inset-0 z-200 flex flex-col bg-black/90 backdrop-blur-sm"
+      className="fixed inset-0 z-200 flex flex-col bg-black/90 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] backdrop-blur-sm"
       onClick={onClose}
     >
       <div

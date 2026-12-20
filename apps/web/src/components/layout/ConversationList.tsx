@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
+import { usePullToRefresh } from "@/components/ui/usePullToRefresh";
 import { t } from "@/lib/i18n";
 import {
   EMPTY_SETTINGS,
@@ -70,6 +71,8 @@ export interface ConversationListProps {
   onOpenStarred?: () => void;
   /** Phones (no sidebar): open the photo/video feed. */
   onOpenFeed?: () => void;
+  /** Pull down on the list (touch) to reload. */
+  onRefresh?: () => Promise<unknown>;
 }
 
 /* ============================================================
@@ -245,7 +248,9 @@ export function ConversationList({
   onOpenSearch,
   onOpenStarred,
   onOpenFeed,
+  onRefresh,
 }: ConversationListProps) {
+  const [attachPull, pullIndicator] = usePullToRefresh<HTMLDivElement>(onRefresh);
   const [searchQuery, setSearchQuery] = useState("");
   const [tab, setTab] = useState<ChatTab>("all");
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -473,7 +478,8 @@ export function ConversationList({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div ref={attachPull} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-2">
+        {pullIndicator}
         {isLoading ? (
           <div className="px-3 py-8 text-center">
             <p className="text-sm text-(--text-muted)">{t("Loading conversations...")}</p>

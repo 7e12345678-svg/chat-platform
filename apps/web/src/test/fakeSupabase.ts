@@ -80,7 +80,12 @@ export function createFakeSupabase(
       eq: filter("eq"),
       neq: filter("neq"),
       is: filter("is"),
-      not: filter("not"),
+      // Recorded twice: ["not", column, operator] and ["not:<op>", column, value].
+      not: (column: string, operator: string, value?: unknown) => {
+        query.filters.push(["not", column, operator]);
+        query.filters.push([`not:${operator}`, column, value]);
+        return builder;
+      },
       or: (expression: string) => filter("or")("", expression),
       in: filter("in"),
       ilike: filter("ilike"),
@@ -89,6 +94,8 @@ export function createFakeSupabase(
       gt: filter("gt"),
       gte: filter("gte"),
       textSearch: filter("textSearch"),
+      contains: filter("contains"),
+      filter: (column: string, operator: string, value: unknown) => filter(`filter:${operator}`)(column, value),
       order: filter("order"),
       limit: (count: number) => filter("limit")("", count),
       single() {

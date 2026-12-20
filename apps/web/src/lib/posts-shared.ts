@@ -12,6 +12,64 @@ export const MAX_CAPTION_LENGTH = 2200;
 export const MAX_COMMENT_LENGTH = 1000;
 export const POSTS_PAGE_SIZE = 10;
 export const COMMENTS_PAGE_SIZE = 50;
+/** Reels: one vertical-friendly video, at most this long. */
+export const MAX_REEL_SECONDS = 90;
+export const MAX_BIO_LENGTH = 160;
+
+/** Post reactions (keep in sync with post_likes_reaction_check). */
+export const POST_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"] as const;
+export type PostReaction = (typeof POST_REACTIONS)[number];
+
+export function isPostReaction(value: unknown): value is PostReaction {
+  return (POST_REACTIONS as readonly unknown[]).includes(value);
+}
+
+/** Lower-case #hashtags in a text (unique, at most 20). */
+const HASHTAG_PATTERN = /(^|[^\p{L}\p{M}\p{N}_&#])#([\p{L}\p{M}\p{N}_]{1,50})/gu;
+
+export function extractHashtags(text: string): string[] {
+  const tags = new Set<string>();
+
+  for (const match of text.matchAll(HASHTAG_PATTERN)) {
+    // Not only digits ("#1" is a number, not a tag).
+    if (!/^\d+$/.test(match[2])) {
+      tags.add(match[2].toLowerCase());
+    }
+
+    if (tags.size >= 20) break;
+  }
+
+  return [...tags];
+}
+
+export type CaptionPart = { text: string; hashtag?: string; username?: string };
+
+/** Split a caption into plain text, #hashtags and @mentions. */
+export function splitCaption(text: string): CaptionPart[] {
+  const pattern = /(^|[^\p{L}\p{M}\p{N}_&#@.])(?:#([\p{L}\p{M}\p{N}_]{1,50})|@([a-z0-9_]{3,20})(?![a-z0-9_]))/giu;
+  const parts: CaptionPart[] = [];
+  let last = 0;
+
+  for (const match of text.matchAll(pattern)) {
+    const start = (match.index ?? 0) + match[1].length;
+    const token = match[2] !== undefined ? `#${match[2]}` : `@${match[3]}`;
+
+    if (match[2] !== undefined && /^\d+$/.test(match[2])) continue;
+
+    if (start > last) parts.push({ text: text.slice(last, start) });
+
+    parts.push(
+      match[2] !== undefined
+        ? { text: token, hashtag: match[2].toLowerCase() }
+        : { text: token, username: match[3].toLowerCase() },
+    );
+    last = start + token.length;
+  }
+
+  if (last < text.length) parts.push({ text: text.slice(last) });
+
+  return parts;
+}
 
 export type PostVisibility = "friends" | "public";
 export type MediaKind = "image" | "video";
@@ -62,6 +120,10 @@ export interface ApiPostMedia {
   url: string | null;
   width: number | null;
   height: number | null;
+  /** Videos: a still frame shown before playing. */
+  posterUrl?: string | null;
+  /** Videos: length in seconds. */
+  duration?: number | null;
 }
 
 export interface ApiPost {
@@ -70,9 +132,22 @@ export interface ApiPost {
   caption: string | null;
   visibility: PostVisibility;
   media: ApiPostMedia[];
+  /** All reactions together. */
   likeCount: number;
   commentCount: number;
+  /** I reacted (any reaction). */
   likedByMe: boolean;
+  myReaction: PostReaction | null;
+  /** Most used reactions first. */
+  reactions: { emoji: PostReaction; count: number }[];
+  isReel: boolean;
+  /** Only the author sees drafts. */
+  isDraft: boolean;
+  /** When a scheduled post will be shared (author only); null once shared. */
+  scheduledFor: string | null;
+  viewCount: number;
+  saved: boolean;
+  hashtags: string[];
   createdAt: string;
   editedAt: string | null;
   isMine: boolean;
@@ -82,8 +157,91 @@ export interface ApiComment {
   id: string;
   author: Profile;
   content: string;
+  /** Set on replies (one level). */
+  parentId: string | null;
   createdAt: string;
   /** I wrote it, or it's on my post. */
   canDelete: boolean;
 }
 
+
+/* ---------------- profiles + activity ---------------- */
+
+export interface SocialProfile extends Profile {
+  bio: string | null;
+  coverUrl: string | null;
+  /** Posts I can see. */
+  postCount: number;
+  friendCount: number;
+  followerCount: number;
+  followingCount: number;
+  /** I follow them. */
+  isFollowing: boolean;
+  /** They follow me. */
+  followsMe: boolean;
+  isMe: boolean;
+}
+
+export type ActivityKind = "post_reaction" | "post_comment" | "comment_reply" | "mention" | "follow";
+
+export interface ApiActivity {
+  id: string;
+  kind: ActivityKind;
+  actor: Profile;
+  postId: string | null;
+  commentId: string | null;
+  reaction: string | null;
+  /** First photo / video poster of the post, if any. */
+  thumbnailUrl: string | null;
+  /** Comment text or caption, shortened. */
+  preview: string | null;
+  createdAt: string;
+  read: boolean;
+}
+
+/* ---------------- search ---------------- */
+
+export const MAX_POST_SEARCH_LENGTH = 100;
+
+/** A person in search results or suggestions. */
+export interface FeedPerson extends Profile {
+  isFollowing: boolean;
+  followsMe: boolean;
+  /** Friends we have in common (suggestions). */
+  mutualCount: number;
+}
+
+export interface HashtagResult {
+  tag: string;
+  postCount: number;
+}
+
+export interface FeedSearchResult {
+  people: FeedPerson[];
+  tags: HashtagResult[];
+}
+
+/* ---------------- links to posts ---------------- */
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Link that opens a post in this app: https://host/?post=<id>. */
+export function postLink(origin: string, postId: string): string {
+  return `${origin}/?post=${postId}`;
+}
+
+/** The post id of a link made by postLink() on this site, or null. */
+export function postIdFromLink(url: string, origin: string): string | null {
+  try {
+    const parsed = new URL(url, origin);
+    const id = parsed.searchParams.get("post");
+
+    if (parsed.origin !== origin || parsed.pathname !== "/" || !id || !UUID_PATTERN.test(id)) {
+      return null;
+    }
+
+    return id.toLowerCase();
+  } catch {
+    return null;
+  }
+}

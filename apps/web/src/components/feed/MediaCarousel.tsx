@@ -10,10 +10,12 @@ export interface MediaCarouselProps {
   media: ApiPostMedia[];
   /** Double-click / double-tap on a photo. */
   onDoubleClick?: () => void;
+  /** A video started playing (counts a view). */
+  onPlay?: () => void;
 }
 
 /** Photos and videos of a post, one at a time with arrows and dots. */
-export function MediaCarousel({ media, onDoubleClick }: MediaCarouselProps) {
+export function MediaCarousel({ media, onDoubleClick, onPlay }: MediaCarouselProps) {
   const [index, setIndex] = useState(0);
 
   if (media.length === 0) {
@@ -42,9 +44,11 @@ export function MediaCarousel({ media, onDoubleClick }: MediaCarouselProps) {
           <video
             key={current.url}
             src={current.url}
+            poster={current.posterUrl ?? undefined}
             controls
             playsInline
             preload="metadata"
+            onPlay={onPlay}
             className="h-full w-full object-contain"
           />
         ) : (

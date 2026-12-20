@@ -71,18 +71,27 @@ beforeAll(async () => {
   if (error) throw new Error(error.message);
 });
 
+// Conversations that single tests create in the real database.
+const createdConversationIds: string[] = [];
+
 afterAll(async () => {
   const supabase = createAdminClient();
+  const ids = [TEST_CONVERSATION_ID, ...createdConversationIds];
 
   await supabase
     .from("messages")
     .delete()
-    .eq("conversation_id", TEST_CONVERSATION_ID);
+    .in("conversation_id", ids);
+
+  await supabase
+    .from("conversation_members")
+    .delete()
+    .in("conversation_id", ids);
 
   await supabase
     .from("conversations")
     .delete()
-    .eq("id", TEST_CONVERSATION_ID);
+    .in("id", ids);
 });
 
 describe("POST /api/conversations/[conversationId]/messages", () => {
@@ -489,6 +498,7 @@ describe(
   );
 
   const conversationId = `edit-${Date.now()}`;
+  createdConversationIds.push(conversationId);
   const originalContent = `Original message ${Date.now()}`;
   const editedContent = "Edited message content";
 
@@ -591,6 +601,7 @@ describe(
   );
 
   const conversationId = `read-own-${Date.now()}`;
+  createdConversationIds.push(conversationId);
 
   const { data: conversation } = await supabase
     .from("conversations")
@@ -722,6 +733,7 @@ describe(
   );
 
   const conversationId = `image-message-${Date.now()}`;
+  createdConversationIds.push(conversationId);
   const imagePath =
     `test-user-id/${conversationId}/image.png`;
 

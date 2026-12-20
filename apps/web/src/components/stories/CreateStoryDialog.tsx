@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+import { PhotoEditor } from "@/components/media/PhotoEditor";
+
 import { STORY_BACKGROUNDS, type StoryBackground } from "@/lib/stories";
 import { t } from "@/lib/i18n";
 
@@ -34,6 +36,7 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
   const [caption, setCaption] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
 
   const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
 
@@ -163,6 +166,15 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
                 >
                   ✕
                 </button>
+                {file && file.type !== "image/gif" && (
+                  <button
+                    type="button"
+                    onClick={() => setEditing(true)}
+                    className="absolute bottom-2 right-2 rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white"
+                  >
+                    ✏️ {t("Edit")}
+                  </button>
+                )}
               </div>
             ) : (
               <label className="flex aspect-[9/14] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-(--border) text-sm text-(--text-secondary) hover:bg-(--surface-hover)">
@@ -214,6 +226,17 @@ function CreateStoryContent({ onClose, onCreate }: CreateStoryDialogProps) {
           </button>
         </div>
       </form>
+
+      {editing && file && (
+        <PhotoEditor
+          file={file}
+          onCancel={() => setEditing(false)}
+          onDone={(edited) => {
+            setFile(edited);
+            setEditing(false);
+          }}
+        />
+      )}
     </div>
   );
 }

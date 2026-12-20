@@ -18,7 +18,9 @@ import { StatusDialog } from "@/components/profile/StatusDialog";
 import { FoldersDialog } from "@/components/organize/FoldersDialog";
 import { MessageListDialog } from "@/components/organize/MessageListDialog";
 import { ReportDialog, type ReportTarget } from "@/components/moderation/ReportDialog";
-import { FeedView } from "@/components/feed/FeedView";
+import { FeedView, type FeedRoute } from "@/components/feed/FeedView";
+import { MobileTabBar, type MobileTab } from "@/components/layout/MobileTabBar";
+import { postLink, type ApiActivity, type ApiPost } from "@/lib/posts-shared";
 import {
   EMPTY_SETTINGS,
   isMuted,
@@ -43,7 +45,7 @@ import type {
   UserStatus,
 } from "@/components/layout/RightPanel";
 import type { GroupMember } from "@/lib/chat/groups";
-import { formatStatus, type Profile } from "@/lib/profiles/profile";
+import { formatStatus, isUuid, type Profile } from "@/lib/profiles/profile";
 
 import type {
   Message,
@@ -80,11 +82,13 @@ import {
 
 import {
   describeMessageForPreview,
+  isSharedPostText,
   mapRealtimeMessage,
   needsHydration,
   upsertMessage,
 } from "@/lib/chat/messages";
 import type { PollInput } from "@/lib/chat/rich";
+import { clearOfflineData, useOnlineStatus } from "@/lib/offline";
 import { registerServiceWorker, syncPushSubscription } from "@/lib/push-client";
 import { isImageType, validateAttachment } from "@/lib/chat/attachments";
 import {
@@ -258,6 +262,37 @@ const takeRequestedConversationId = (): string | null => {
   return id || null;
 };
 
+/** Feed page named by a link: /?post=<id> or /?profile=<id>. */
+const readFeedRoute = (search: string): FeedRoute | null => {
+  const params = new URLSearchParams(search);
+  const post = params.get("post");
+  const profile = params.get("profile");
+
+  if (post && isUuid(post)) return { kind: "post", id: post };
+  if (profile && /^[A-Za-z0-9_-]{1,40}$/.test(profile)) return { kind: "profile", id: profile };
+  return null;
+};
+
+let requestedFeedRoute: FeedRoute | null | undefined;
+
+/** The ?post / ?profile of a notification link, read once per page load. */
+const takeRequestedFeedRoute = (): FeedRoute | null => {
+  if (requestedFeedRoute !== undefined || typeof window === "undefined") {
+    return requestedFeedRoute ?? null;
+  }
+
+  const url = new URL(window.location.href);
+  requestedFeedRoute = readFeedRoute(url.search);
+
+  if (requestedFeedRoute) {
+    url.searchParams.delete("post");
+    url.searchParams.delete("profile");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }
+
+  return requestedFeedRoute;
+};
+
 /** Preview text for a notification. */
 const describeForNotification = (message: Message): string =>
   describeMessageForPreview(message) ||
@@ -306,6 +341,7 @@ export default function ChatApp() {
       data: { subscription },
     } = createSupabaseBrowserClient().auth.onAuthStateChange((event: AuthChangeEvent) => {
       if (event === "SIGNED_OUT") {
+        void clearOfflineData();
         router.replace("/auth/login");
       }
     });
@@ -348,7 +384,59 @@ export default function ChatApp() {
   ] = useState(false);
 
   /** Main page: chats, or the photo/video feed. */
-  const [activeView, setActiveView] = useState<"messages" | "feed">("messages");
+  const [activeView, setActiveView] = useState<"messages" | "feed">(() =>
+    takeRequestedFeedRoute() ? "feed" : "messages",
+  );
+  /** Feed page to open; `key` remounts the feed for a new target. */
+  const [feedTarget, setFeedTarget] = useState<{ route: FeedRoute; key: number }>(() => ({
+    route: takeRequestedFeedRoute() ?? { kind: "home" },
+    key: 0,
+  }));
+  const openFeedRoute = (route: FeedRoute) => {
+    setFeedTarget((current) => ({ route, key: current.key + 1 }));
+    setActiveView("feed");
+  };
+  // Only calls state setters, so the first copy never goes stale.
+  const openFeedRouteRef = useRef(openFeedRoute);
+
+  /* Feed notifications (reactions, comments, follows…). */
+  const [activity, setActivity] = useState<ApiActivity[]>([]);
+  const [activityUnread, setActivityUnread] = useState(0);
+  const online = useOnlineStatus();
+  const reloadActivityRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const load = () => {
+      fetch("/api/activity", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data: { items?: ApiActivity[]; unreadCount?: number } | null) => {
+          if (cancelled || !data) return;
+          setActivity(data.items ?? []);
+          setActivityUnread(data.unreadCount ?? 0);
+        })
+        .catch(() => {});
+    };
+
+    load();
+    reloadActivityRef.current = load;
+    const timer = window.setInterval(load, 60_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const openNotifications = () => {
+    setIsNotificationsOpen(true);
+
+    if (activityUnread > 0) {
+      setActivityUnread(0);
+      void fetch("/api/activity", { method: "POST" }).catch(() => {});
+    }
+  };
 
   /* ==========================================================
    * MESSAGE STATE
@@ -664,6 +752,10 @@ if (undeliveredMessageIds.length > 0) {
 
   // Message being forwarded (null = dialog closed).
   const [forwardingMessage, setForwardingMessage] = useState<Message | null>(null);
+  /** A feed post being shared to chats. */
+  const [sharingPost, setSharingPost] = useState<ApiPost | null>(null);
+  /** The feed page on screen (for the mobile tab bar). */
+  const [feedRoute, setFeedRoute] = useState<FeedRoute>({ kind: "home" });
   // Message id of the photo open in the viewer.
   const [viewerImageId, setViewerImageId] = useState<string | null>(null);
 
@@ -975,6 +1067,13 @@ const currentUserIdRef = useRef<string | null>(null);
 
       if (data?.type === "open-conversation" && typeof data.conversationId === "string") {
         selectConversationRef.current(data.conversationId);
+      }
+
+      const url = (data as { url?: unknown } | null)?.url;
+
+      if (data?.type === "open-url" && typeof url === "string") {
+        const route = readFeedRoute(url.split("?")[1] ?? "");
+        if (route) openFeedRouteRef.current(route);
       }
     };
 
@@ -2929,7 +3028,9 @@ const handleSelectFile = (
       createdAt = last.createdAt;
       time = last.time;
     } else if (conversation.lastMessage) {
-      preview = conversation.lastMessage.text;
+      preview = isSharedPostText(conversation.lastMessage.text)
+        ? `↗ ${t("Shared a post")}`
+        : conversation.lastMessage.text;
       isMine = conversation.lastMessage.isMine;
       createdAt = conversation.lastMessage.createdAt;
       time = new Date(createdAt).toLocaleTimeString("en-US", {
@@ -3150,8 +3251,103 @@ const handleSelectFile = (
 
   const activeHistory = historyByConversation[selectedConversationId];
 
+  /* ==========================================================
+   * MOBILE TAB BAR + SHARING POSTS
+   * ========================================================== */
+
+  const mobileTab: MobileTab | null =
+    activeView === "messages"
+      ? "chats"
+      : feedRoute.kind === "home"
+        ? "feed"
+        : feedRoute.kind === "reels"
+          ? "reels"
+          : feedRoute.kind === "explore"
+            ? "search"
+            : null;
+
+  const handleMobileTab = (tab: MobileTab) => {
+    if (tab === "chats") setActiveView("messages");
+    else if (tab === "notifications") openNotifications();
+    else openFeedRoute({ kind: tab === "feed" ? "home" : tab === "reels" ? "reels" : "explore" });
+  };
+
+  /** Pull to refresh, and back online: reload chats, friends, activity. */
+  const refreshEverything = async () => {
+    refreshFriends();
+    reloadActivityRef.current();
+
+    try {
+      const list = await fetchConversations();
+      setConversations(list);
+      setUnreadCounts(toUnreadCounts(list, selectedConversationIdRef.current));
+      setMentionCounts(toMentionCounts(list, selectedConversationIdRef.current));
+    } catch (error) {
+      console.error("Failed to reload conversations:", error);
+    }
+  };
+  const refreshEverythingRef = useRef(refreshEverything);
+
+  useEffect(() => {
+    refreshEverythingRef.current = refreshEverything;
+  });
+
+  useEffect(() => {
+    const onOnline = () => void refreshEverythingRef.current();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  const sharePostTo = async (targetConversationId: string): Promise<string | void> => {
+    if (!sharingPost) return;
+
+    const result = await requestJson(
+      `/api/conversations/${encodeURIComponent(targetConversationId)}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ text: postLink(window.location.origin, sharingPost.id) }),
+      },
+      "Could not share the post",
+    );
+
+    if (!result.ok) {
+      return result.message;
+    }
+
+    setMessagesByConversation((current) =>
+      current[targetConversationId]
+        ? {
+            ...current,
+            [targetConversationId]: upsertMessage(current[targetConversationId], result.data as Message),
+          }
+        : current,
+    );
+  };
+
+  const copyPostLink = async (post: ApiPost) => {
+    try {
+      await navigator.clipboard.writeText(postLink(window.location.origin, post.id));
+      setToast("Link copied");
+    } catch {
+      setToast("Could not copy the link");
+    }
+  };
+
+  const shareElsewhere = async (post: ApiPost) => {
+    try {
+      await navigator.share({
+        title: t("{name}'s post", { name: post.author.displayName }),
+        text: post.caption ?? undefined,
+        url: postLink(window.location.origin, post.id),
+      });
+    } catch {
+      // Cancelled by the user: nothing to do.
+    }
+  };
+
   const chatAreaGroupProps = {
     hasOlderMessages: Boolean(activeHistory?.hasMore),
+    onOpenPost: (postId: string) => openFeedRoute({ kind: "post", id: postId }),
     isLoadingOlder: Boolean(activeHistory?.loading),
     onLoadOlder: () => {
       void loadOlderMessages(selectedConversationId);
@@ -3231,9 +3427,9 @@ const handleSelectFile = (
           onOpenSettings={() => setIsSettingsOpen(true)}
           onNewGroup={() => setDialogMode("group")}
           onOpenFriends={() => setFriendsTab(incomingRequestCount ? "requests" : "friends")}
-          onOpenNotifications={() => setIsNotificationsOpen(true)}
+          onOpenNotifications={openNotifications}
           friendRequestCount={incomingRequestCount}
-          notificationCount={totalUnread + incomingRequestCount}
+          notificationCount={totalUnread + incomingRequestCount + activityUnread}
           isAdmin={Boolean(profile?.isAdmin)}
           activeView={activeView}
           onOpenMessages={() => setActiveView("messages")}
@@ -3292,6 +3488,11 @@ const handleSelectFile = (
     >
       {activeView === "feed" && (
         <FeedView
+          key={feedTarget.key}
+          initialRoute={feedTarget.route}
+          onMessage={(user) => void handleStartConversation(user)}
+          onShare={setSharingPost}
+          onRouteChange={setFeedRoute}
           me={profile}
           onBack={() => setActiveView("messages")}
           onToast={setToast}
@@ -3319,10 +3520,12 @@ const handleSelectFile = (
           className={
             showMobileChat
               ? "hidden md:flex"
-              : "flex"
+              : // Full width on phones; the list sets its own width (w-80) from md up.
+                "flex w-full md:w-auto"
           }
         >
           <ConversationList
+            onRefresh={refreshEverything}
             header={
               <StoriesBar
                 feed={storyFeed}
@@ -3453,6 +3656,25 @@ const handleSelectFile = (
         </div>
       </div>
 
+      {!online && (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-[130] flex justify-center"
+        >
+          <span className="rounded-full bg-amber-500 px-3 py-1 text-xs font-semibold text-black shadow-lg">
+            📴 {t("You're offline. Showing what was saved.")}
+          </span>
+        </div>
+      )}
+
+      {/* Phones: Chats / Feed / Reels / Search / Notifications. */}
+      <MobileTabBar
+        active={mobileTab}
+        chatBadge={totalUnread}
+        notificationBadge={incomingRequestCount + activityUnread}
+        onSelect={handleMobileTab}
+      />
+
       {/* ======================================================
        * MOBILE CHAT SCREEN
        * ====================================================== */}
@@ -3467,6 +3689,10 @@ const handleSelectFile = (
             min-h-0
             flex-col
             bg-[var(--background)]
+            pt-[env(safe-area-inset-top)]
+            pr-[env(safe-area-inset-right)]
+            pb-[env(safe-area-inset-bottom)]
+            pl-[env(safe-area-inset-left)]
             md:hidden
           "
         >
@@ -3556,6 +3782,49 @@ const handleSelectFile = (
         onForward={handleForward}
       />
 
+      <ForwardDialog
+        key={sharingPost?.id ?? "share-closed"}
+        open={sharingPost !== null}
+        title="Share post"
+        sendLabel="Send to {name}"
+        preview={
+          sharingPost
+            ? sharingPost.caption?.trim() ||
+              (sharingPost.isReel ? `🎬 ${t("Reel")}` : `📷 ${t("{name}'s post", { name: sharingPost.author.displayName })}`)
+            : ""
+        }
+        actions={
+          sharingPost && (
+            <>
+              <button
+                type="button"
+                onClick={() => void copyPostLink(sharingPost)}
+                className="rounded-lg bg-(--surface-hover) px-3 py-1.5 text-xs font-medium text-(--text-primary) hover:brightness-110"
+              >
+                🔗 {t("Copy link")}
+              </button>
+              {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+                <button
+                  type="button"
+                  onClick={() => void shareElsewhere(sharingPost)}
+                  className="rounded-lg bg-(--surface-hover) px-3 py-1.5 text-xs font-medium text-(--text-primary) hover:brightness-110"
+                >
+                  📤 {t("Share via…")}
+                </button>
+              )}
+            </>
+          )
+        }
+        conversations={conversations.map((conversation) => ({
+          id: conversation.id,
+          name: conversation.name,
+          avatarUrl: conversation.otherUser?.avatarUrl ?? null,
+          kind: conversation.kind,
+        }))}
+        onClose={() => setSharingPost(null)}
+        onForward={sharePostTo}
+      />
+
       <ImageViewer
         images={activeImages}
         startId={viewerImageId}
@@ -3631,6 +3900,15 @@ const handleSelectFile = (
           void handleSelectConversation(conversationId);
         }}
         onFriendsChanged={refreshFriends}
+        activity={activity}
+        onOpenActivity={(item) => {
+          setIsNotificationsOpen(false);
+          openFeedRoute(
+            item.postId
+              ? { kind: "post", id: item.postId }
+              : { kind: "profile", id: item.actor.id },
+          );
+        }}
       />
 
       <CreateStoryDialog

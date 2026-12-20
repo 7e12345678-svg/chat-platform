@@ -139,7 +139,7 @@ function CallOverlayContent({
       role="dialog"
       aria-modal="true"
       aria-label={`${call.video ? t("Video") : t("Voice")} call with ${peerName}`}
-      className="fixed inset-0 z-120 flex flex-col bg-black/90 text-white backdrop-blur"
+      className="fixed inset-0 z-120 flex flex-col bg-black/90 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white backdrop-blur"
     >
       {/* Remote audio (voice calls; video calls play through <video>). */}
       {!call.video && <audio ref={remoteAudioRef} autoPlay />}

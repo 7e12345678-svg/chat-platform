@@ -21,6 +21,8 @@ import {
 import { friendActions } from "@/lib/friends/friend-actions";
 import type { FriendRequest } from "@/lib/friends/friends";
 import { t } from "@/lib/i18n";
+import type { ActivityKind, ApiActivity } from "@/lib/posts-shared";
+import { formatPostTime } from "@/lib/posts-client";
 import { getInitial } from "@/lib/profiles/profile";
 
 /* ============================================================
@@ -45,7 +47,18 @@ export interface NotificationsDialogProps {
   onOpenConversation: (conversationId: string) => void;
   /** Called after accepting/declining so the page reloads friends. */
   onFriendsChanged: () => void;
+  /** Reactions, comments, mentions and follows (newest first). */
+  activity?: ApiActivity[];
+  onOpenActivity?: (item: ApiActivity) => void;
 }
+
+const ACTIVITY_TEXT: Record<ActivityKind, string> = {
+  post_reaction: "reacted {reaction} to your post",
+  post_comment: "commented on your post",
+  comment_reply: "replied to your comment",
+  mention: "mentioned you",
+  follow: "started following you",
+};
 
 const PERMISSION_TEXT: Record<NotificationPermissionState, string> = {
   granted: "Allowed in this browser",
@@ -85,6 +98,8 @@ function NotificationsDialogContent({
   unreadConversations,
   onOpenConversation,
   onFriendsChanged,
+  activity = [],
+  onOpenActivity,
 }: NotificationsDialogProps) {
   const [settings, setSettings] = useState<NotificationSettings>(() =>
     getNotificationSettings(),
@@ -186,7 +201,7 @@ function NotificationsDialogContent({
   };
 
   const hasActivity =
-    incomingRequests.length > 0 || unreadConversations.length > 0;
+    incomingRequests.length > 0 || unreadConversations.length > 0 || activity.length > 0;
 
   return (
     <div
@@ -319,6 +334,46 @@ function NotificationsDialogContent({
                 <span className="rounded-full bg-(--primary) px-2 py-0.5 text-xs font-semibold text-white">
                   {conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}
                 </span>
+              </button>
+            ))}
+
+            {activity.length > 0 && <SectionLabel>{t("Activity")}</SectionLabel>}
+
+            {activity.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onOpenActivity?.(item)}
+                className={[
+                  "flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-(--surface-hover)",
+                  item.read ? "" : "bg-(--primary)/10",
+                ].join(" ")}
+              >
+                <Avatar
+                  src={item.actor.avatarUrl ?? undefined}
+                  alt={item.actor.displayName}
+                  fallback={getInitial(item.actor.displayName)}
+                  size="md"
+                />
+
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-2 text-sm text-(--text-primary)">
+                    <span className="font-medium">{item.actor.displayName}</span>{" "}
+                    <span className="text-(--text-secondary)">
+                      {t(ACTIVITY_TEXT[item.kind], { reaction: item.reaction ?? "❤️" })}
+                    </span>
+                    {item.preview && item.kind !== "post_reaction" && (
+                      <span className="text-(--text-muted)">: {item.preview}</span>
+                    )}
+                  </p>
+                  <p className="text-xs text-(--text-muted)">{formatPostTime(item.createdAt)}</p>
+                </div>
+
+                {item.thumbnailUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={item.thumbnailUrl} alt="" className="h-10 w-10 shrink-0 rounded-md object-cover" />
+                )}
+                {!item.read && <span aria-label={t("Unread")} className="h-2 w-2 shrink-0 rounded-full bg-(--primary)" />}
               </button>
             ))}
           </div>

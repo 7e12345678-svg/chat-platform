@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -21,6 +21,12 @@ export interface ForwardDialogProps {
   onClose: () => void;
   /** Resolves with an error message, or nothing on success. */
   onForward: (conversationId: string) => Promise<string | void>;
+  /** Default "Forward message". */
+  title?: string;
+  /** Default "Forward to {name}" (a t() key with {name}). */
+  sendLabel?: string;
+  /** Extra buttons under the preview (e.g. Copy link). */
+  actions?: ReactNode;
 }
 
 type RowState = "sending" | "sent" | { error: string };
@@ -42,6 +48,9 @@ function ForwardDialogContent({
   conversations,
   onClose,
   onForward,
+  title = "Forward message",
+  sendLabel = "Forward to {name}",
+  actions,
 }: ForwardDialogProps) {
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<Record<string, RowState>>({});
@@ -91,7 +100,7 @@ function ForwardDialogContent({
       >
         <div className="flex items-center justify-between border-b border-(--border) px-4 py-3">
           <h2 id="forward-dialog-title" className="text-sm font-semibold text-(--text-primary)">
-            {t("Forward message")}
+            {t(title)}
           </h2>
           <button
             type="button"
@@ -107,6 +116,7 @@ function ForwardDialogContent({
           <p className="line-clamp-2 rounded-lg border-l-2 border-(--primary) bg-(--surface-hover) px-3 py-2 text-xs text-(--text-secondary)">
             {preview || "…"}
           </p>
+          {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
           <input
             type="search"
             value={query}
@@ -150,7 +160,7 @@ function ForwardDialogContent({
                   type="button"
                   onClick={() => void send(conversation.id)}
                   disabled={state === "sending" || state === "sent"}
-                  aria-label={t("Forward to {name}", { name: conversation.name })}
+                  aria-label={t(sendLabel, { name: conversation.name })}
                   className={[
                     "rounded-lg px-3 py-1 text-xs font-medium transition disabled:cursor-default",
                     state === "sent"
@@ -158,7 +168,7 @@ function ForwardDialogContent({
                       : "bg-(--primary) text-white hover:brightness-110 disabled:opacity-60",
                   ].join(" ")}
                 >
-                  {state === "sending" ? "…" : state === "sent" ? "Sent ✓" : error ? t("Retry") : t("Send")}
+                  {state === "sending" ? "…" : state === "sent" ? `${t("Sent")} ✓` : error ? t("Retry") : t("Send")}
                 </button>
               </div>
             );
