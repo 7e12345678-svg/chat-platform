@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -108,7 +109,7 @@ function ForwardDialogContent({
             aria-label={t("Close")}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-lg text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-primary)"
           >
-            ×
+            <X aria-hidden="true" size={18} />
           </button>
         </div>
 

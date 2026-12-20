@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Folder } from "lucide-react";
 
 import type { ChatFolder } from "@/lib/chat/organize";
 import { t } from "@/lib/i18n";
@@ -96,7 +97,8 @@ function FoldersDialogContent({ folders, onClose, onCreate, onRename, onDelete }
                 </form>
               ) : (
                 <>
-                  <span className="flex-1 truncate text-sm text-(--text-primary)">🗂️ {folder.name}</span>
+                  <Folder aria-hidden="true" size={16} className="shrink-0 text-(--text-muted)" />
+                  <span className="flex-1 truncate text-sm text-(--text-primary)">{folder.name}</span>
                   <button
                     type="button"
                     disabled={busy}

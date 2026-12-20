@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, Video, VideoOff } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import type { GroupCallSnapshot, GroupPeer } from "@/lib/calls/group-call-controller";
@@ -67,8 +68,8 @@ function Tile({
         </div>
       )}
 
-      <span className="absolute bottom-2 left-2 max-w-[80%] truncate rounded-full bg-black/60 px-2 py-0.5 text-xs">
-        {muted ? "🔇 " : ""}
+      <span className="absolute bottom-2 left-2 flex max-w-[80%] items-center gap-1 truncate rounded-full bg-black/60 px-2 py-0.5 text-xs">
+        {muted && <MicOff aria-hidden="true" size={12} className="shrink-0" />}
         {name}
         {connecting ? " · connecting…" : ""}
       </span>
@@ -172,7 +173,7 @@ function GroupCallContent({
       {call.phase !== "ended" && (
         <div className="flex shrink-0 items-center justify-center gap-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-4">
           <RoundButton label={call.muted ? t("Unmute") : t("Mute")} pressed={call.muted} onClick={onToggleMute}>
-            {call.muted ? "🔇" : "🎤"}
+            {call.muted ? <MicOff aria-hidden="true" size={24} /> : <Mic aria-hidden="true" size={24} />}
           </RoundButton>
 
           {call.video && (
@@ -181,7 +182,7 @@ function GroupCallContent({
               pressed={call.cameraOff}
               onClick={onToggleCamera}
             >
-              {call.cameraOff ? "🚫" : "📷"}
+              {call.cameraOff ? <VideoOff aria-hidden="true" size={24} /> : <Video aria-hidden="true" size={24} />}
             </RoundButton>
           )}
 
@@ -191,12 +192,12 @@ function GroupCallContent({
               pressed={call.screenSharing}
               onClick={onToggleScreenShare}
             >
-              🖥
+              {call.screenSharing ? <MonitorOff aria-hidden="true" size={24} /> : <MonitorUp aria-hidden="true" size={24} />}
             </RoundButton>
           )}
 
           <RoundButton label={t("Leave call")} color="red" onClick={onLeave}>
-            ✕
+            <PhoneOff aria-hidden="true" size={24} />
           </RoundButton>
         </div>
       )}

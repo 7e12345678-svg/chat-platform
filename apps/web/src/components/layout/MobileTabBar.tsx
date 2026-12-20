@@ -1,5 +1,8 @@
 "use client";
 
+import { Bell, Clapperboard, House, MessageCircle, Search } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+
 import { t } from "@/lib/i18n";
 
 /* ============================================================
@@ -21,12 +24,12 @@ export interface MobileTabBarProps {
   onSelect: (tab: MobileTab) => void;
 }
 
-const TABS: { tab: MobileTab; icon: string; label: string }[] = [
-  { tab: "chats", icon: "💬", label: "Chats" },
-  { tab: "feed", icon: "🏠", label: "Feed" },
-  { tab: "reels", icon: "🎬", label: "Reels" },
-  { tab: "search", icon: "🔍", label: "Search" },
-  { tab: "notifications", icon: "🔔", label: "Notifications" },
+const TABS: { tab: MobileTab; Icon: LucideIcon; label: string }[] = [
+  { tab: "chats", Icon: MessageCircle, label: "Chats" },
+  { tab: "feed", Icon: House, label: "Feed" },
+  { tab: "reels", Icon: Clapperboard, label: "Reels" },
+  { tab: "search", Icon: Search, label: "Search" },
+  { tab: "notifications", Icon: Bell, label: "Notifications" },
 ];
 
 const badgeText = (count: number) => (count > 99 ? "99+" : String(count));
@@ -37,7 +40,7 @@ export function MobileTabBar({ active, chatBadge = 0, notificationBadge = 0, onS
       aria-label={t("Main")}
       className="flex shrink-0 border-t border-(--border) bg-(--surface) md:hidden"
     >
-      {TABS.map(({ tab, icon, label }) => {
+      {TABS.map(({ tab, Icon, label }) => {
         const badge = tab === "chats" ? chatBadge : tab === "notifications" ? notificationBadge : 0;
         const current = active === tab;
 
@@ -53,9 +56,7 @@ export function MobileTabBar({ active, chatBadge = 0, notificationBadge = 0, onS
               current ? "text-(--primary)" : "text-(--text-muted) active:bg-(--surface-hover)",
             ].join(" ")}
           >
-            <span aria-hidden="true" className={["text-xl leading-none", current ? "" : "opacity-70 grayscale"].join(" ")}>
-              {icon}
-            </span>
+            <Icon aria-hidden="true" size={24} strokeWidth={current ? 2.4 : 1.8} />
             <span aria-hidden="true">{t(label)}</span>
             {badge > 0 && (
               <span

@@ -102,17 +102,15 @@ export async function GET(request: Request, { params }: RouteContext) {
   const { conversationId } = await params;
   const supabase = createSupabaseAdminClient();
 
-  const notFound = await findConversation(supabase, conversationId);
+  // Both checks at once: one round trip instead of two.
+  const [notFound, membership] = await Promise.all([
+    findConversation(supabase, conversationId),
+    checkConversationMembership(supabase, conversationId, user.id),
+  ]);
 
   if (notFound) {
     return notFound;
   }
-
-  const membership = await checkConversationMembership(
-    supabase,
-    conversationId,
-    user.id,
-  );
 
   if (!membership.ok) {
     return membershipErrorResponse(membership);
@@ -170,41 +168,39 @@ export async function GET(request: Request, { params }: RouteContext) {
     pageQuery = pageQuery.lt("created_at", new Date(before).toISOString());
   }
 
-  const { data, error } = await pageQuery
-    .order("created_at", { ascending: false })
-    .limit(limit + 1);
+  // The first page also brings the pinned messages: both queries at once.
+  const [pageResult, pinnedResult] = await Promise.all([
+    pageQuery.order("created_at", { ascending: false }).limit(limit + 1),
+    before === null
+      ? supabase
+          .from("messages")
+          .select(MESSAGE_SELECT)
+          .eq("conversation_id", conversationId)
+          .not("pinned_at", "is", null)
+          .is("deleted_at", null)
+          .order("pinned_at", { ascending: false })
+          .limit(20)
+      : null,
+  ]);
 
-  if (error) {
-    console.error("Failed to load messages:", error);
+  if (pageResult.error) {
+    console.error("Failed to load messages:", pageResult.error);
     return jsonError("Failed to load messages", 500);
   }
 
-  const rows = (data ?? []) as MessageRow[];
+  if (pinnedResult?.error) {
+    console.error("Failed to load pinned messages:", pinnedResult.error);
+  }
+
+  const rows = (pageResult.data ?? []) as MessageRow[];
   const hasMore = rows.length > limit;
   const pageRows = rows.slice(0, limit).reverse();
+  const pinnedRows = pinnedResult && !pinnedResult.error ? ((pinnedResult.data ?? []) as MessageRow[]) : null;
 
-  const messages = await toApiMessages(supabase, pageRows, user.id);
-
-  /* ---------- first page: also the pinned messages ---------- */
-
-  let pinned: Awaited<ReturnType<typeof toApiMessages>> | undefined;
-
-  if (before === null) {
-    const { data: pinnedRows, error: pinnedError } = await supabase
-      .from("messages")
-      .select(MESSAGE_SELECT)
-      .eq("conversation_id", conversationId)
-      .not("pinned_at", "is", null)
-      .is("deleted_at", null)
-      .order("pinned_at", { ascending: false })
-      .limit(20);
-
-    if (pinnedError) {
-      console.error("Failed to load pinned messages:", pinnedError);
-    } else {
-      pinned = await toApiMessages(supabase, (pinnedRows ?? []) as MessageRow[], user.id);
-    }
-  }
+  const [messages, pinned] = await Promise.all([
+    toApiMessages(supabase, pageRows, user.id),
+    pinnedRows ? toApiMessages(supabase, pinnedRows, user.id) : undefined,
+  ]);
 
   return NextResponse.json({
     success: true,

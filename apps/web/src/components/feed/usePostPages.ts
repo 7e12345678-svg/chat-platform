@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { ApiPost } from "@/lib/posts-shared";
 import { apiRequest } from "@/lib/posts-client";
@@ -51,11 +51,14 @@ export function usePostPages(query: string) {
     void fetchPage(before).then(apply);
   };
 
-  useEffect(() => {
+  // Once per mount (the caller remounts per query).
+  const loadFirstPage = useEffectEvent(() => {
     busy.current = true;
     void fetchPage(null).then(apply);
-    // Once per mount (the caller remounts per query).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+
+  useEffect(() => {
+    loadFirstPage();
   }, []);
 
   return {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Search, X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t, tn } from "@/lib/i18n";
@@ -118,8 +119,8 @@ export function FeedSearch({ me, tag, onOpenProfile, onOpenTag, onReport, onToas
         }}
         className="relative"
       >
-        <span aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm">
-          🔍
+        <span aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-(--text-muted)">
+          <Search aria-hidden="true" size={18} />
         </span>
         <input
           type="search"
@@ -137,7 +138,7 @@ export function FeedSearch({ me, tag, onOpenProfile, onOpenTag, onReport, onToas
             aria-label={t("Clear search")}
             className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-(--text-muted) hover:bg-(--surface-hover)"
           >
-            ✕
+            <X aria-hidden="true" size={16} />
           </button>
         )}
       </form>
@@ -326,7 +327,7 @@ function Discover({
                 aria-label={t("Remove from recent searches")}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-(--text-muted) hover:bg-(--surface-hover)"
               >
-                ✕
+                <X aria-hidden="true" size={16} />
               </button>
             </div>
           ))}

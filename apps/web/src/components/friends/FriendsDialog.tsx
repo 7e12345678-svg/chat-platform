@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import {
@@ -287,7 +288,7 @@ function FriendsDialogContent({
             aria-label={t("Close")}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-lg text-(--text-muted) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary)"
           >
-            ×
+            <X aria-hidden="true" size={18} />
           </button>
         </div>
 

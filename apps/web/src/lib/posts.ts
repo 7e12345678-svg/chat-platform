@@ -350,8 +350,12 @@ async function signPaths(supabase: SupabaseClient, paths: string[]): Promise<Map
 }
 
 /** First bytes of an uploaded file, or null if it isn't there. */
-export async function readFileStart(supabase: SupabaseClient, path: string): Promise<Uint8Array | null> {
-  const { data, error } = await supabase.storage.from(POST_BUCKET).createSignedUrl(path, 60);
+export async function readFileStart(
+  supabase: SupabaseClient,
+  path: string,
+  bucket: string = POST_BUCKET,
+): Promise<Uint8Array | null> {
+  const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 60);
 
   if (error || !data?.signedUrl) {
     return null;

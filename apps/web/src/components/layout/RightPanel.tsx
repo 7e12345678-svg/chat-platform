@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { FileText, Film, Flag, Mic, Music, Pencil, UserCheck } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import type { MessageFile, UserPresence } from "@/components/layout/ChatArea";
@@ -255,9 +256,9 @@ function DirectInfo({
             <button
               type="button"
               onClick={onReportUser}
-              className="w-full rounded-lg px-3 py-2 text-left text-sm text-red-400 transition hover:bg-red-500/10"
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-400 transition hover:bg-red-500/10"
             >
-              🚩 {t("Report {name}", { name: otherUser.displayName })}
+              <Flag aria-hidden="true" size={16} /> {t("Report {name}", { name: otherUser.displayName })}
             </button>
           )}
         </section>
@@ -326,7 +327,7 @@ function DirectActions({
       {relationship.kind === "outgoing" && button("cancel", t("Cancel friend request"))}
       {relationship.kind === "friend" && (
         <>
-          <p className="px-3 pb-1 text-xs text-(--success)">✓ Friends</p>
+          <p className="flex items-center gap-1 px-3 pb-1 text-xs text-(--success)"><UserCheck aria-hidden="true" size={14} /> {t("Friends")}</p>
           {button("unfriend", t("Unfriend"))}
         </>
       )}
@@ -503,7 +504,7 @@ function GroupInfo({
                 }}
                 className="rounded-md px-1.5 py-0.5 text-xs text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-primary)"
               >
-                ✎
+                <Pencil aria-hidden="true" size={13} />
               </button>
             )}
           </div>
@@ -761,15 +762,17 @@ function MediaSection({
                   >
                     <span
                       aria-hidden="true"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-(--primary)/15 text-base"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-(--primary)/15 text-(--primary)"
                     >
-                      {isVoice
-                        ? "🎤"
-                        : file.type.startsWith("audio/")
-                          ? "🎵"
-                          : file.type.startsWith("video/")
-                            ? "🎬"
-                            : "📄"}
+                      {isVoice ? (
+                        <Mic aria-hidden="true" size={16} />
+                      ) : file.type.startsWith("audio/") ? (
+                        <Music aria-hidden="true" size={16} />
+                      ) : file.type.startsWith("video/") ? (
+                        <Film aria-hidden="true" size={16} />
+                      ) : (
+                        <FileText aria-hidden="true" size={16} />
+                      )}
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate text-sm text-(--text-primary)">

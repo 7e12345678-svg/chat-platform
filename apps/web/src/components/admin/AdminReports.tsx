@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { ArrowLeft, Lock, Newspaper, ShieldCheck, Trash2 } from "lucide-react";
 
 import { getLocale, t } from "@/lib/i18n";
 import { REPORT_REASONS, type AdminAction, type AdminReport, type ReportStatus } from "@/lib/moderation";
@@ -116,11 +117,11 @@ export default function AdminReports() {
   if (forbidden) {
     return (
       <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-(--background) p-6 text-center text-(--text-primary)">
-        <p className="text-4xl">🔒</p>
+        <Lock aria-hidden="true" size={40} className="text-(--text-muted)" />
         <h1 className="text-lg font-semibold">{t("Admins only")}</h1>
         <p className="text-sm text-(--text-muted)">{t("Your account doesn't have access to this page.")}</p>
-        <Link href="/" className="text-sm text-(--primary) hover:underline">
-          ← {t("Back to chats")}
+        <Link href="/" className="inline-flex items-center gap-1 text-sm text-(--primary) hover:underline">
+          <ArrowLeft aria-hidden="true" size={16} /> {t("Back to chats")}
         </Link>
       </main>
     );
@@ -144,10 +145,12 @@ export default function AdminReports() {
     <main className="min-h-dvh bg-(--background) text-(--text-primary)">
       <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-(--border) bg-(--background) px-4 py-3">
         <div className="flex items-center gap-3">
-          <Link href="/" className="rounded-md px-2 py-1 text-(--text-secondary) hover:bg-(--surface-hover)" aria-label={t("Back to chats")}>
-            ←
+          <Link href="/" className="rounded-md p-1.5 text-(--text-secondary) hover:bg-(--surface-hover)" aria-label={t("Back to chats")}>
+            <ArrowLeft aria-hidden="true" size={20} />
           </Link>
-          <h1 className="text-lg font-semibold">🛡️ {t("Moderation")}</h1>
+          <h1 className="flex items-center gap-2 text-lg font-semibold">
+            <ShieldCheck aria-hidden="true" size={20} className="text-(--primary)" /> {t("Moderation")}
+          </h1>
         </div>
         <div className="flex gap-1 rounded-xl bg-(--surface) p-1" role="tablist">
           {STATUSES.map((item) => (
@@ -216,10 +219,14 @@ export default function AdminReports() {
 
             {report.postId && (
               <blockquote className="rounded-lg border-l-4 border-(--primary) bg-(--background) px-3 py-2 text-sm">
-                <p className="mb-1 text-xs text-(--text-muted)">📰 {t("Post")}</p>
+                <p className="mb-1 flex items-center gap-1 text-xs text-(--text-muted)">
+                  <Newspaper aria-hidden="true" size={12} /> {t("Post")}
+                </p>
                 <p className="whitespace-pre-wrap break-words">{report.messageSnapshot || t("(no caption)")}</p>
                 {report.postDeleted && (
-                  <p className="mt-1 text-xs text-(--text-muted)">🗑 {t("Post deleted")}</p>
+                  <p className="mt-1 flex items-center gap-1 text-xs text-(--text-muted)">
+                    <Trash2 aria-hidden="true" size={12} /> {t("Post deleted")}
+                  </p>
                 )}
               </blockquote>
             )}
@@ -228,7 +235,9 @@ export default function AdminReports() {
               <blockquote className="rounded-lg border-l-4 border-(--border) bg-(--background) px-3 py-2 text-sm">
                 <p className="whitespace-pre-wrap break-words">{report.messageSnapshot || t("(no text)")}</p>
                 {report.messageDeleted && (
-                  <p className="mt-1 text-xs text-(--text-muted)">🗑 {t("Message deleted")}</p>
+                  <p className="mt-1 flex items-center gap-1 text-xs text-(--text-muted)">
+                    <Trash2 aria-hidden="true" size={12} /> {t("Message deleted")}
+                  </p>
                 )}
               </blockquote>
             )}

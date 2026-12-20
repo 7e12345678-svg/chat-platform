@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import { t } from "@/lib/i18n";
 
 export interface ViewerImage {
@@ -111,7 +112,7 @@ function ImageViewerContent({
             aria-label={t("Close photo viewer")}
             className="flex h-9 w-9 items-center justify-center rounded-full text-2xl hover:bg-white/10"
           >
-            ×
+            <X aria-hidden="true" size={22} />
           </button>
         </div>
       </div>

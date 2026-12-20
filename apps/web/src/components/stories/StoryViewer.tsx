@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Eye, Trash2, Volume2, VolumeX, X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { getInitial, type Profile } from "@/lib/profiles/profile";
@@ -32,6 +33,8 @@ export interface StoryViewerProps {
 
 const TEXT_DURATION_MS = 5000;
 const IMAGE_DURATION_MS = 6000;
+/** Video stories without a known length. */
+const VIDEO_FALLBACK_MS = 15000;
 const TICK_MS = 50;
 
 export function StoryViewer({
@@ -189,7 +192,12 @@ function StoryFrame({
   const [typing, setTyping] = useState(false);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(story.kind === "text" || !story.imageUrl);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const isVideo = story.kind === "video" && Boolean(story.videoUrl) && !videoFailed;
+  const [loaded, setLoaded] = useState(story.kind === "text" || !(story.imageUrl || story.videoUrl));
+  const [muted, setMuted] = useState(false);
+  const [videoLengthMs, setVideoLengthMs] = useState<number | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [held, setHeld] = useState(false);
   const [viewers, setViewers] = useState<StoryViewerEntry[] | null>(null);
   const [showViewers, setShowViewers] = useState(false);
@@ -197,7 +205,11 @@ function StoryFrame({
   const [error, setError] = useState<string | null>(null);
   const pressStart = useRef(0);
 
-  const duration = story.kind === "image" ? IMAGE_DURATION_MS : TEXT_DURATION_MS;
+  const duration = isVideo
+    ? (videoLengthMs ?? story.durationMs ?? VIDEO_FALLBACK_MS)
+    : story.kind === "image"
+      ? IMAGE_DURATION_MS
+      : TEXT_DURATION_MS;
   const paused = held || showViewers || confirmDelete || !loaded || typing || sending;
 
   const sendReply = async (input: { text: string } | { emoji: string }) => {
@@ -224,8 +236,29 @@ function StoryFrame({
     onNextRef.current = onNext;
   });
 
+  // Videos play and pause with the story; the progress bar follows the video.
   useEffect(() => {
-    if (paused) return;
+    const video = videoRef.current;
+    if (!isVideo || !video) return;
+
+    if (paused) {
+      video.pause();
+      return;
+    }
+
+    const play = () => Promise.resolve().then(() => video.play());
+
+    play().catch(() => {
+      // Autoplay with sound refused: play muted instead.
+      video.muted = true;
+      setMuted(true);
+      play().catch(() => setVideoFailed(true));
+    });
+  }, [isVideo, paused]);
+
+  useEffect(() => {
+    // Videos move on by themselves (ended).
+    if (paused || isVideo) return;
 
     const id = setInterval(() => {
       setElapsed((value) => {
@@ -242,7 +275,7 @@ function StoryFrame({
     }, TICK_MS);
 
     return () => clearInterval(id);
-  }, [paused, duration]);
+  }, [paused, duration, isVideo]);
 
   const openViewers = async () => {
     setShowViewers(true);
@@ -255,7 +288,39 @@ function StoryFrame({
   return (
     <div className="relative flex h-full w-full max-w-md flex-col overflow-hidden sm:h-[92vh] sm:rounded-2xl">
       {/* ---------- content ---------- */}
-      {story.kind === "image" && story.imageUrl ? (
+      {isVideo ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-black">
+          <video
+            ref={videoRef}
+            src={story.videoUrl ?? undefined}
+            playsInline
+            muted={muted}
+            preload="auto"
+            aria-label={story.text ?? t("Story by {name}", { name: group.user.displayName })}
+            onLoadedData={() => setLoaded(true)}
+            onLoadedMetadata={(event) => {
+              const seconds = event.currentTarget.duration;
+              if (Number.isFinite(seconds) && seconds > 0) setVideoLengthMs(seconds * 1000);
+            }}
+            onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime * 1000)}
+            onEnded={() => onNextRef.current()}
+            onError={() => {
+              setVideoFailed(true);
+              setLoaded(true);
+            }}
+            className="max-h-full max-w-full object-contain"
+          />
+          {story.text && (
+            <p className="absolute inset-x-4 bottom-24 rounded-xl bg-black/50 px-3 py-2 text-center text-sm text-white">
+              {story.text}
+            </p>
+          )}
+        </div>
+      ) : story.kind === "video" ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-black">
+          <p className="text-sm text-white/60">{t("Media unavailable")}</p>
+        </div>
+      ) : story.kind === "image" && story.imageUrl ? (
         <div className="absolute inset-0 flex items-center justify-center bg-black">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
@@ -325,13 +390,27 @@ function StoryFrame({
           />
           <span className="text-sm font-semibold">{isMine ? t("Your story") : group.user.displayName}</span>
           <span className="text-xs text-white/70">{formatStoryAge(story.createdAt)}</span>
+          {isVideo && (
+            <button
+              type="button"
+              aria-label={muted ? t("Turn sound on") : t("Turn sound off")}
+              aria-pressed={!muted}
+              onClick={() => setMuted((value) => !value)}
+              className="pointer-events-auto ml-auto rounded-full p-1.5 hover:bg-white/10"
+            >
+              {muted ? <VolumeX aria-hidden="true" size={20} /> : <Volume2 aria-hidden="true" size={20} />}
+            </button>
+          )}
           <button
             type="button"
             aria-label={t("Close stories")}
             onClick={onClose}
-            className="pointer-events-auto ml-auto rounded-full px-2 py-1 text-lg hover:bg-white/10"
+            className={[
+              "pointer-events-auto rounded-full p-1.5 hover:bg-white/10",
+              isVideo ? "" : "ml-auto",
+            ].join(" ")}
           >
-            ✕
+            <X aria-hidden="true" size={22} />
           </button>
         </div>
       </div>
@@ -342,16 +421,16 @@ function StoryFrame({
           <button
             type="button"
             onClick={() => void openViewers()}
-            className="rounded-full bg-white/15 px-3 py-1.5 text-sm hover:bg-white/25"
+            className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-sm hover:bg-white/25"
           >
-            👁 {tn(story.viewCount ?? 0, "{n} view", "{n} views")}
+            <Eye aria-hidden="true" size={16} /> {tn(story.viewCount ?? 0, "{n} view", "{n} views")}
           </button>
           <button
             type="button"
             onClick={() => setConfirmDelete(true)}
-            className="rounded-full bg-white/15 px-3 py-1.5 text-sm hover:bg-red-500/80"
+            className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-sm hover:bg-red-500/80"
           >
-            🗑 {t("Delete")}
+            <Trash2 aria-hidden="true" size={16} /> {t("Delete")}
           </button>
         </div>
       )}
@@ -419,7 +498,7 @@ function StoryFrame({
           <div className="mb-2 flex items-center justify-between">
             <h3 className="text-sm font-semibold">{t("Viewed by")}</h3>
             <button type="button" aria-label={t("Close viewers")} onClick={() => setShowViewers(false)} className="px-2">
-              ✕
+              <X aria-hidden="true" size={18} />
             </button>
           </div>
           {viewers === null ? (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ChartBar, X } from "lucide-react";
 
 import { MAX_POLL_OPTIONS, type PollInput } from "@/lib/chat/rich";
 import { t } from "@/lib/i18n";
@@ -73,7 +74,9 @@ export function PollDialog({ open, onClose, onCreate }: PollDialogProps) {
         onSubmit={handleSubmit}
         className="max-h-[85vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl border border-(--border) bg-(--surface) p-5 shadow-2xl"
       >
-        <h2 className="text-base font-semibold text-(--text-primary)">📊 {t("New poll")}</h2>
+        <h2 className="flex items-center gap-2 text-base font-semibold text-(--text-primary)">
+          <ChartBar aria-hidden="true" size={18} className="text-(--primary)" /> {t("New poll")}
+        </h2>
 
         <input
           autoFocus
@@ -107,7 +110,7 @@ export function PollDialog({ open, onClose, onCreate }: PollDialogProps) {
                   onClick={() => setOptions((current) => current.filter((_, itemIndex) => itemIndex !== index))}
                   className="shrink-0 rounded-lg px-2 text-(--text-muted) hover:bg-(--surface-hover)"
                 >
-                  ✕
+                  <X aria-hidden="true" size={18} />
                 </button>
               )}
             </div>

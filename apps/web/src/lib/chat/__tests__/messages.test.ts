@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   appendMessage,
   describeMessageForPreview,
+  isPendingMessage,
   mapRealtimeMessage,
   needsHydration,
   upsertMessage,
@@ -269,5 +270,36 @@ describe("deleted and attachment messages", () => {
     );
 
     expect(updated.poll).toEqual(poll);
+  });
+});
+
+describe("pending (sending) messages", () => {
+  const pending = {
+    id: "local-1",
+    sender: "me" as const,
+    text: "Hi there",
+    time: "3:00 PM",
+    status: "sending" as const,
+  };
+  const saved = { ...pending, id: "message-9", status: "sent" as const };
+
+  it("knows local messages", () => {
+    expect(isPendingMessage(pending)).toBe(true);
+    expect(isPendingMessage(saved)).toBe(false);
+  });
+
+  it("replaces the sending copy when the saved message arrives first", () => {
+    const other = { id: "message-1", sender: "other" as const, text: "Yo", time: "2:59 PM", status: "read" as const };
+
+    expect(upsertMessage([other, pending], saved)).toEqual([other, saved]);
+  });
+
+  it("keeps failed copies and different texts", () => {
+    const failed = { ...pending, status: "failed" as const };
+
+    expect(upsertMessage([failed], saved)).toEqual([failed, saved]);
+    expect(upsertMessage([pending], { ...saved, text: "Other" })).toHaveLength(2);
+    // Someone else's message never replaces mine.
+    expect(upsertMessage([pending], { ...saved, sender: "other" })).toHaveLength(2);
   });
 });
