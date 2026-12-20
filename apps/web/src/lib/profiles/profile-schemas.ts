@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { COMPANION_USERNAME, isCompanionName } from "@/lib/companion/shared";
+
 /* ============================================================
  * PROFILE VALIDATION (server only)
  *
@@ -27,10 +29,13 @@ export const UsernameSchema = z
   .regex(
     /^[a-z0-9_]{3,20}$/,
     "Username must be 3–20 characters: lowercase letters, numbers or _",
-  );
+  )
+  // Nobody may pass for the AI.
+  .refine((username) => username !== COMPANION_USERNAME, "That username is already taken");
 
 export const DisplayNameSchema = z
   .string()
   .trim()
   .min(1, "Display name is required")
-  .max(50, "Display name must be at most 50 characters");
+  .max(50, "Display name must be at most 50 characters")
+  .refine((name) => !isCompanionName(name), "That name belongs to the AI in this app");

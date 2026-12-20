@@ -18,6 +18,7 @@ import type { ReportTarget } from "@/components/moderation/ReportDialog";
 import type { FeedRoute } from "@/components/feed/FeedView";
 import {
   CallOverlay,
+  CompanionIntroDialog,
   CreateStoryDialog,
   FeedView,
   FoldersDialog,
@@ -43,7 +44,8 @@ import {
   type ChatSettings,
   type SettingsPatch,
 } from "@/lib/chat/organize-shared";
-import { t, tn } from "@/lib/i18n";
+import { isCompanion } from "@/lib/companion/shared";
+import { getLocale, t, tn } from "@/lib/i18n";
 import { watchSystemTheme } from "@/lib/theme";
 import type { CreateStoryDialogProps } from "@/components/stories/CreateStoryDialog";
 import { StoriesBar } from "@/components/stories/StoriesBar";
@@ -214,6 +216,9 @@ const PREFETCH_DELAY_MS = 1500;
 /** Out of sight for this long, Realtime may have lost its connection. */
 const LONG_PAUSE_MS = 30_000;
 
+/** "Stopped typing" can get lost: without news for this long, they did. */
+const TYPING_SILENCE_MS = 60_000;
+
 /**
  * Throw from inside try/catch in the component: a call instead
  * of a throw statement, which the React Compiler can't compile.
@@ -222,7 +227,8 @@ function fail(error: Error): never {
   throw error;
 }
 
-const fetchConversations = async (): Promise<Conversation[]> => {
+/** My chats, and whether the AI can answer (null: the server didn't say). */
+const fetchChats = async (): Promise<{ list: Conversation[]; companionReady: boolean | null }> => {
   const response = await fetch("/api/conversations");
 
   if (response.status === 401) {
@@ -242,8 +248,10 @@ const fetchConversations = async (): Promise<Conversation[]> => {
 
   const result = await response.json();
 
-  return result.data as Conversation[];
+  return { list: result.data as Conversation[], companionReady: result.companionReady ?? null };
 };
+
+const fetchConversations = async (): Promise<Conversation[]> => (await fetchChats()).list;
 
 /** Unread counts from the server (the open chat counts as read). */
 const toUnreadCounts = (
@@ -581,6 +589,16 @@ export default function ChatApp() {
     },
   );
 
+  /* ==========================================================
+   * TYPING STATE
+   * ========================================================== */
+
+  // The other person in the open chat is typing.
+  const [
+    isTyping,
+    setIsTyping,
+  ] = useState(false);
+
       /* ==========================================================
    * REALTIME MESSAGES
    *
@@ -707,6 +725,15 @@ if (undeliveredMessageIds.length > 0 && (document.hidden || !isChatOnScreenRef.c
             ),
           }),
         );
+
+        // What they were typing is here. (In a group, somebody
+        // else may still be typing.)
+        if (
+          message.sender === "other" &&
+          conversationsRef.current.find((conversation) => conversation.id === conversationId)?.kind === "direct"
+        ) {
+          setIsTyping(false);
+        }
       },
     );
 
@@ -779,6 +806,10 @@ if (undeliveredMessageIds.length > 0 && (document.hidden || !isChatOnScreenRef.c
   // null = closed.
   const [dialogMode, setDialogMode] =
     useState<ConversationDialogMode | null>(null);
+
+  // Can the AI answer? null = not known yet, so it isn't offered.
+  const [companionReady, setCompanionReady] = useState<boolean | null>(null);
+  const [isCompanionIntroOpen, setIsCompanionIntroOpen] = useState(false);
 
   /* ==========================================================
    * FRIENDS + NOTIFICATIONS PANELS
@@ -877,15 +908,6 @@ if (undeliveredMessageIds.length > 0 && (document.hidden || !isChatOnScreenRef.c
 
     return () => clearTimeout(timeoutId);
   }, [toast]);
-
-  /* ==========================================================
-   * TYPING STATE
-   * ========================================================== */
-
-  const [
-    isTyping,
-    setIsTyping,
-  ] = useState(false);
 
   const typingChannelRef = useRef<
   ReturnType<typeof subscribeToTyping> | null
@@ -1323,15 +1345,15 @@ const currentUserIdRef = useRef<string | null>(null);
   useEffect(() => {
     let cancelled = false;
 
-    fetchConversations()
-      .then((apiConversations) => {
+    fetchChats()
+      .then((chats) => {
         if (cancelled) {
           return;
         }
 
-        return applyInitialConversations(
-          apiConversations,
-        );
+        setCompanionReady(chats.companionReady);
+
+        return applyInitialConversations(chats.list);
       })
       .catch((error) => {
         // Expired or invalid session: go back to the login page
@@ -1861,6 +1883,7 @@ const currentUserIdRef = useRef<string | null>(null);
 
     let cancelled = false;
     let channel: ReturnType<typeof subscribeToTyping> | null = null;
+    let silence: number | undefined;
 
     const setupTyping = async () => {
       const userId = await getCurrentUserId();
@@ -1877,7 +1900,12 @@ const currentUserIdRef = useRef<string | null>(null);
         selectedConversationId,
         userId,
         (remoteIsTyping) => {
+          window.clearTimeout(silence);
           setIsTyping(remoteIsTyping);
+
+          if (remoteIsTyping) {
+            silence = window.setTimeout(() => setIsTyping(false), TYPING_SILENCE_MS);
+          }
         },
       );
 
@@ -1898,6 +1926,7 @@ const currentUserIdRef = useRef<string | null>(null);
       currentUserIdRef.current = null;
 
       // Typing state belongs to the previous conversation.
+      window.clearTimeout(silence);
       setIsTyping(false);
     };
   }, [selectedConversationId]);
@@ -1987,23 +2016,22 @@ if (loadedMessages) {
   /* ==========================================================
    * START CONVERSATION
    *
-   * POST /api/conversations creates the one-to-one
-   * conversation, or returns the existing one.
+   * The server creates the one-to-one conversation, or returns
+   * the existing one; then it opens.
    * Returns an error message for the dialog, or nothing.
    * ========================================================== */
 
-  const handleStartConversation = async (
-    user: Profile,
+  const startConversation = async (
+    url: string,
+    body: object,
   ): Promise<string | void> => {
     return attempt(async () => {
-      const response = await fetch("/api/conversations", {
+      const response = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          userId: user.id,
-        }),
+        body: JSON.stringify(body),
       });
 
       const result = await response
@@ -2027,6 +2055,7 @@ if (loadedMessages) {
       ]);
 
       setDialogMode(null);
+      setIsCompanionIntroOpen(false);
 
       await handleSelectConversation(conversation.id);
     }, (error: unknown) => {
@@ -2038,6 +2067,33 @@ if (loadedMessages) {
       return "Could not start the conversation";
     });
   };
+
+  const handleStartConversation = (user: Profile) =>
+    startConversation("/api/conversations", { userId: user.id });
+
+  /* ==========================================================
+   * THE AI TO CHAT WITH
+   *
+   * The first time, an introduction says what it is. The button
+   * in it confirms that the person is 18 or older.
+   * ========================================================== */
+
+  const openCompanion = () => {
+    const chat = conversations.find((conversation) => isCompanion(conversation.otherUser?.id));
+
+    setDialogMode(null);
+
+    if (chat) {
+      void handleSelectConversation(chat.id);
+    } else {
+      setIsCompanionIntroOpen(true);
+    }
+  };
+
+  const startCompanion = () =>
+    startConversation("/api/companion", { adult: true, language: getLocale() });
+
+  const companion = companionReady === null ? undefined : { ready: companionReady, onOpen: openCompanion };
 
   /* ==========================================================
    * FRIENDS
@@ -3342,6 +3398,7 @@ const handleRetryMessage = (localId: string) => {
   const activeOtherUser = isActiveGroup
     ? null
     : (activeConversation?.otherUser ?? null);
+  const isActiveCompanion = isCompanion(activeOtherUser?.id);
 
   const activePresence: UserPresence | undefined = activeOtherUser
     ? { status: onlineSet.has(activeOtherUser.id) ? "online" : "offline" }
@@ -3365,12 +3422,14 @@ const handleRetryMessage = (localId: string) => {
     ? `${tn(activeMembers?.length ?? activeConversation?.memberCount ?? 0, "{n} member", "{n} members")}${
         groupOnlineCount > 0 ? ` · ${t("{n} online", { n: groupOnlineCount })}` : ""
       }`
-    : [
-        activePresence?.status === "online" ? t("Online") : activeLastSeenText,
-        formatStatus(activeOtherUser?.status),
-      ]
-        .filter(Boolean)
-        .join(" · ");
+    : isActiveCompanion
+      ? t("AI · not a person")
+      : [
+          activePresence?.status === "online" ? t("Online") : activeLastSeenText,
+          formatStatus(activeOtherUser?.status),
+        ]
+          .filter(Boolean)
+          .join(" · ");
 
   const senderProfiles = Object.fromEntries(
     (activeMembers ?? []).map((member) => [
@@ -3507,8 +3566,9 @@ const handleRetryMessage = (localId: string) => {
     reloadActivityRef.current();
 
     return attempt(async () => {
-      const list = await fetchConversations();
+      const { list, companionReady: ready } = await fetchChats();
       setConversations(list);
+      setCompanionReady(ready);
       setLoadFailed(false);
 
       // The chat I'm looking at has no unread messages.
@@ -3654,7 +3714,9 @@ const handleRetryMessage = (localId: string) => {
     currentUserId: profile?.id,
     currentUsername: profile?.username,
     mentionCandidates,
-    onSendVoice: handleSendVoice,
+    // The AI only reads text and stickers.
+    onSendVoice: isActiveCompanion ? undefined : handleSendVoice,
+    canAttach: !isActiveCompanion,
     onPinMessage: (messageId: string, pinned: boolean) => {
       void handlePinMessage(messageId, pinned);
     },
@@ -3676,11 +3738,13 @@ const handleRetryMessage = (localId: string) => {
     onSendSticker: (sticker: string) => {
       void sendRichMessage({ sticker });
     },
-    onSendGif: (gifUrl: string) => {
-      void sendRichMessage({ gifUrl });
-    },
+    onSendGif: isActiveCompanion
+      ? undefined
+      : (gifUrl: string) => {
+          void sendRichMessage({ gifUrl });
+        },
     onCreatePoll: handleCreatePoll,
-    onSendLocation: sendLocation,
+    onSendLocation: isActiveCompanion ? undefined : sendLocation,
     onVotePoll: (messageId: string, pollId: string, optionIds: string[]) =>
       updatePoll(messageId, pollId, { optionIds }),
     onClosePoll: (messageId: string, pollId: string) =>
@@ -3701,7 +3765,7 @@ const handleRetryMessage = (localId: string) => {
     seenBy,
     onError: setToast,
     onStartCall:
-      activeOtherUser && getRelationship(friendsOverview, activeOtherUser.id).kind !== "blocked"
+      activeOtherUser && !isActiveCompanion && getRelationship(friendsOverview, activeOtherUser.id).kind !== "blocked"
         ? handleStartCall
         : undefined,
     conversationAvatarUrl: activeOtherUser?.avatarUrl ?? null,
@@ -3709,6 +3773,16 @@ const handleRetryMessage = (localId: string) => {
     isGroup: isActiveGroup,
     senderProfiles,
   };
+
+  // Where a message or post can be sent on to: not to the AI.
+  const forwardTargets = conversations
+    .filter((conversation) => !isCompanion(conversation.otherUser?.id))
+    .map((conversation) => ({
+      id: conversation.id,
+      name: conversation.name,
+      avatarUrl: conversation.otherUser?.avatarUrl ?? null,
+      kind: conversation.kind,
+    }));
 
   // Desktop sidebar; phones show the same in the menu drawer.
   const sidebar = (
@@ -3830,6 +3904,7 @@ const handleRetryMessage = (localId: string) => {
             onRefresh={refreshEverything}
             onOpenMenu={() => setIsMobileMenuOpen(true)}
             onFindFriends={() => setFriendsTab("add")}
+            companion={companion}
             header={
               <StoriesBar
                 feed={storyFeed}
@@ -4064,6 +4139,15 @@ const handleRetryMessage = (localId: string) => {
                 ? [profile.id]
                 : []
           }
+          companion={companion}
+        />
+      )}
+
+      {isCompanionIntroOpen && (
+        <CompanionIntroDialog
+          ready={companionReady === true}
+          onClose={() => setIsCompanionIntroOpen(false)}
+          onStart={startCompanion}
         />
       )}
 
@@ -4081,12 +4165,7 @@ const handleRetryMessage = (localId: string) => {
           key={forwardingMessage.id}
           open
           preview={describeMessageForPreview(forwardingMessage)}
-          conversations={conversations.map((conversation) => ({
-            id: conversation.id,
-            name: conversation.name,
-            avatarUrl: conversation.otherUser?.avatarUrl ?? null,
-            kind: conversation.kind,
-          }))}
+          conversations={forwardTargets}
           onClose={() => setForwardingMessage(null)}
           onForward={handleForward}
         />
@@ -4122,12 +4201,7 @@ const handleRetryMessage = (localId: string) => {
               )}
             </>
           }
-          conversations={conversations.map((conversation) => ({
-            id: conversation.id,
-            name: conversation.name,
-            avatarUrl: conversation.otherUser?.avatarUrl ?? null,
-            kind: conversation.kind,
-          }))}
+          conversations={forwardTargets}
           onClose={() => setSharingPost(null)}
           onForward={sharePostTo}
         />

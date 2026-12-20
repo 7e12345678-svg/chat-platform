@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { COMPANION_AVATAR, COMPANION_ID, COMPANION_NAME } from "@/lib/companion/shared";
+
 import { RightPanel, type RightPanelConversation } from "../RightPanel";
 
 const directConversation: RightPanelConversation = {
@@ -302,5 +304,49 @@ describe("RightPanel shared media", () => {
     expect(screen.getByText("Voice message")).toBeTruthy();
     expect(screen.getByText("0:04")).toBeTruthy();
     expect(screen.getByText("report.pdf")).toBeTruthy();
+  });
+});
+
+describe("RightPanel of the AI", () => {
+  afterEach(cleanup);
+
+  const renderCompanion = () =>
+    render(
+      <RightPanel
+        conversation={{
+          name: COMPANION_NAME,
+          fallback: "ម",
+          kind: "direct",
+          otherUser: { id: COMPANION_ID, username: "mitt_ai", displayName: COMPANION_NAME, avatarUrl: COMPANION_AVATAR },
+        }}
+        presence={{ status: "offline" }}
+        currentUserPresence={{ status: "online" }}
+        relationship={{ kind: "none" }}
+        onFriendAction={vi.fn(async () => undefined)}
+        onReportUser={vi.fn()}
+        storyPrefs={{ muted: false, hidden: false }}
+        onStoryPref={vi.fn()}
+        media={{ photos: [], files: [] }}
+      />,
+    );
+
+  it("says what it is instead of when it was online", () => {
+    renderCompanion();
+
+    expect(screen.getByText("AI · not a person")).toBeTruthy();
+    expect(screen.getByText(/Claude/)).toBeTruthy();
+    expect(screen.queryByText("Offline")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /members/i })).toBeNull();
+    // It takes no photos or files, so there are never any.
+    expect(screen.queryByText(/Photos|Files/)).toBeNull();
+  });
+
+  it("can be blocked and reported, but not befriended", () => {
+    renderCompanion();
+
+    expect(screen.getByRole("button", { name: /^Block/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Report/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add friend" })).toBeNull();
+    expect(screen.queryByText("Mute their stories")).toBeNull();
   });
 });

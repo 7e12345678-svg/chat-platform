@@ -179,3 +179,51 @@ describe("NewConversationDialog", () => {
     expect(onAddMembers).toHaveBeenCalledWith([sokha]);
   });
 });
+
+describe("NewConversationDialog and the AI", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", mockSearchResponse([dara]));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const companion = () => screen.queryByRole("button", { name: /Chat with មិត្ត AI/ });
+  const open = (mode?: "direct" | "group" | "add-members", onOpen = vi.fn()) => {
+    render(<NewConversationDialog open initialMode={mode} onClose={vi.fn()} onSelectUser={vi.fn()} companion={{ ready: false, onOpen }} />);
+    return onOpen;
+  };
+  const type = (value: string) => fireEvent.change(screen.getByLabelText("Search people"), { target: { value } });
+
+  it("has it on top, before anything is typed", () => {
+    const onOpen = open();
+
+    expect(companion()!.textContent).toContain("Coming soon");
+    fireEvent.click(companion()!);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds it by name, and leaves it out of other searches", async () => {
+    open();
+
+    for (const name of ["ai", "មិត្ត", "@mitt"]) {
+      type(name);
+      expect(companion(), name).toBeTruthy();
+    }
+
+    type("dara");
+    expect(companion()).toBeNull();
+    await screen.findByText("Dara");
+  });
+
+  it("can't be put in a group", () => {
+    open("group");
+    expect(companion()).toBeNull();
+    cleanup();
+    open("add-members");
+    expect(companion()).toBeNull();
+  });
+});
+

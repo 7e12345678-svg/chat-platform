@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
 
+import { CompanionRow, type CompanionOffer } from "@/components/companion/CompanionRow";
 import { Avatar } from "@/components/ui/Avatar";
+import { COMPANION_NAME, COMPANION_USERNAME } from "@/lib/companion/shared";
 import { t } from "@/lib/i18n";
 import { getInitial, type Profile } from "@/lib/profiles/profile";
 
@@ -32,6 +34,8 @@ export interface NewConversationDialogProps {
   onAddMembers?: (users: Profile[]) => Promise<string | void>;
   /** People to hide from results (e.g. current group members). */
   excludeUserIds?: string[];
+  /** The AI to chat with, above the people. */
+  companion?: CompanionOffer;
 }
 
 type SearchState =
@@ -47,6 +51,13 @@ const TITLES: Record<ConversationDialogMode, string> = {
   group: "New group",
   "add-members": "Add people",
 };
+
+/** The AI is on top until something else is typed. */
+function matchesCompanion(query: string): boolean {
+  const typed = query.trim().replace(/^@/, "").toLowerCase();
+
+  return COMPANION_NAME.toLowerCase().includes(typed) || COMPANION_USERNAME.startsWith(typed);
+}
 
 /* ============================================================
  * COMPONENT
@@ -71,6 +82,7 @@ function NewConversationDialogContent({
   onCreateGroup,
   onAddMembers,
   excludeUserIds = [],
+  companion,
 }: NewConversationDialogProps) {
   const [mode, setMode] = useState<ConversationDialogMode>(initialMode);
   const [query, setQuery] = useState("");
@@ -389,6 +401,10 @@ function NewConversationDialogContent({
             <p role="alert" className="px-3 py-2 text-sm text-red-400">
               {actionError}
             </p>
+          )}
+
+          {companion && mode === "direct" && matchesCompanion(query) && (
+            <CompanionRow {...companion} disabled={isBusy} />
           )}
 
           {search.status === "idle" && (

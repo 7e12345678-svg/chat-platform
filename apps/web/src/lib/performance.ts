@@ -82,7 +82,7 @@ export function rate(metric: Metric, value: number): Rating {
 /** Every fixed word in the app's addresses; anything else is an id or a name. */
 const WORDS = new Set(
   (
-    "account activity admin api auth avatar blocks calls comments conversations cover feed files folders follow friends " +
+    "account activity admin api auth avatar blocks calls comments companion conversations cover feed files folders follow friends " +
     "gifs group health heartbeat image like link-preview log login logout members messages mfa password performance phone " +
     "pins polls posts prefs profile providers push reactions read reply reports requests save search session sessions " +
     "settings signal signup stars stories subscribe suggestions upload uploads users view"

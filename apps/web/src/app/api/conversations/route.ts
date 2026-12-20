@@ -8,6 +8,8 @@ import {
   getBlockedUserIds,
 } from "@/lib/chat/blocks";
 import { loadConversationSummaries } from "@/lib/chat/conversations";
+import { companionReady } from "@/lib/companion/config";
+import { isCompanion } from "@/lib/companion/shared";
 import {
   countExistingProfiles,
   GroupNameSchema,
@@ -36,6 +38,8 @@ const UNIQUE_VIOLATION = "23505";
  * Conversations the signed-in user is a member of, newest
  * activity first. Direct conversations are named after the
  * other person.
+ *
+ * companionReady: can «មិត្ត AI» answer, or is it "coming soon"?
  */
 export async function GET() {
   const user = await requireUser();
@@ -55,6 +59,7 @@ export async function GET() {
   return NextResponse.json({
     success: true,
     data: result.data,
+    companionReady: companionReady(),
   });
 }
 
@@ -98,6 +103,11 @@ export async function POST(request: Request) {
 
   if (otherUserId === user.id) {
     return jsonError("You cannot start a conversation with yourself", 400);
+  }
+
+  // Its introduction comes first: POST /api/companion.
+  if (isCompanion(otherUserId)) {
+    return jsonError("Please open the chat with the AI from its introduction.", 403);
   }
 
   const supabase = createSupabaseAdminClient();

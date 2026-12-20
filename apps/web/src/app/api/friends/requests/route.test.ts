@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { COMPANION_ID } from "@/lib/companion/shared";
 import {
   createFakeSupabase,
   type FakeQuery,
@@ -84,6 +85,12 @@ describe("POST /api/friends/requests", () => {
   it("rejects adding yourself", async () => {
     useDatabase({});
     expect((await POST(json({ userId: ME }))).status).toBe(400);
+  });
+
+  it("doesn't befriend the AI: it isn't a person", async () => {
+    const fake = useDatabase({});
+    expect((await POST(json({ userId: COMPANION_ID }))).status).toBe(400);
+    expect(fake.calls).toHaveLength(0);
   });
 
   it("returns 404 for an unknown user", async () => {

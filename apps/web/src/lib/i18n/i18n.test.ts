@@ -67,4 +67,15 @@ describe("Khmer dictionary coverage", () => {
 
     expect([...missing]).toEqual([]);
   });
+
+  it("translates what the server answers about the AI", () => {
+    const files = ["app/api/companion/route.ts", "lib/companion/rules.ts", "app/api/friends/requests/route.ts", "app/api/conversations/route.ts", "lib/profiles/profile-schemas.ts"];
+    const messages = files.flatMap((file) =>
+      // Texts for the log end with a colon.
+      [...readFileSync(path.join(root, file), "utf8").matchAll(/"([^"\n]*(?:\bAI\b|\btoday\b)[^"\n]*[^":\n])"/g)].map((match) => match[1]),
+    );
+
+    expect(messages.length).toBeGreaterThanOrEqual(8);
+    expect(messages.filter((message) => !(message in km))).toEqual([]);
+  });
 });

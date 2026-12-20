@@ -369,3 +369,16 @@ describe("MessageComposer mentions + voice", () => {
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringMatching(/not supported/i)));
   });
 });
+
+describe("MessageComposer in a chat that only takes text", () => {
+  afterEach(cleanup);
+
+  it("has no way to attach a photo or file", () => {
+    render(<MessageComposer onSendMessage={vi.fn()} onSendSticker={vi.fn()} canAttach={false} />);
+
+    expect(screen.queryByRole("button", { name: "Attach file" })).toBeNull();
+    expect(screen.queryByLabelText("Attach image")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stickers and GIFs" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+  });
+});

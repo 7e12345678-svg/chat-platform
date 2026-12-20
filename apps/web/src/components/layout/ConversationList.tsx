@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, Bell, BellOff, Check, ChevronRight, CloudOff, FolderInput, Menu, Newspaper, Pencil, Pin, Search, SearchX, SquarePen, Star, X } from "lucide-react";
 
+import { CompanionRow, type CompanionOffer } from "@/components/companion/CompanionRow";
 import { ChatRowsOutline } from "@/components/layout/ChatRowsOutline";
 import { Avatar } from "@/components/ui/Avatar";
 import { usePullToRefresh } from "@/components/ui/usePullToRefresh";
@@ -79,6 +80,8 @@ export interface ConversationListProps {
   onOpenMenu?: () => void;
   /** No chats yet: open friend suggestions. */
   onFindFriends?: () => void;
+  /** Without chats yet: offer the AI to chat with. */
+  companion?: CompanionOffer;
   /** Pull down on the list (touch) to reload. */
   onRefresh?: () => Promise<unknown>;
 }
@@ -261,6 +264,7 @@ export function ConversationList({
   onOpenFeed,
   onOpenMenu,
   onFindFriends,
+  companion,
   onRefresh,
 }: ConversationListProps) {
   const [attachPull, pullIndicator] = usePullToRefresh<HTMLDivElement>(onRefresh);
@@ -554,6 +558,10 @@ export function ConversationList({
               >
                 {t("Find friends")}
               </button>
+            )}
+
+            {companion && !searchQuery.trim() && activeTab === "all" && (
+              <CompanionRow {...companion} className="mt-4 border border-(--border)" />
             )}
           </div>
         ) : (

@@ -22,6 +22,8 @@ vi.mock("@/lib/supabase/server", () => ({
   createSupabaseAdminClient: mockAdminClient,
 }));
 
+import { COMPANION_ID } from "@/lib/companion/shared";
+
 import { GET, POST } from "./route";
 
 /* ============================================================
@@ -182,6 +184,18 @@ describe("GET /api/conversations", () => {
     vi.restoreAllMocks();
   });
 
+  it("says whether the AI can answer", async () => {
+    useDatabase(() => ({ data: [], error: null }));
+
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    expect((await (await GET()).json()).companionReady).toBe(false);
+
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    expect((await (await GET()).json()).companionReady).toBe(true);
+
+    vi.unstubAllEnvs();
+  });
+
   it("returns 500 when the database fails", async () => {
     useDatabase(() => ({ data: null, error: { message: "boom" } }));
 
@@ -301,6 +315,15 @@ describe("POST /api/conversations", () => {
     const response = await POST(postRequest({ userId: ME }));
 
     expect(response.status).toBe(400);
+  });
+
+  it("doesn't open a chat with the AI without its introduction", async () => {
+    const fake = useDatabase(() => ({ data: null, error: null }));
+
+    const response = await POST(postRequest({ userId: COMPANION_ID }));
+
+    expect(response.status).toBe(403);
+    expect(fake.calls).toHaveLength(0);
   });
 
   it("returns 404 when the other user does not exist", async () => {
@@ -550,6 +573,12 @@ describe("POST /api/conversations (group)", () => {
     useGroupDatabase({ existingProfiles: [] });
 
     const response = await POST(postRequest({ kind: "group", name: "Solo", memberIds: [ME] }));
+
+    expect(response.status).toBe(400);
+  });
+
+  it("never puts the AI in a group", async () => {
+    const response = await POST(postRequest({ kind: "group", name: "Team", memberIds: [COMPANION_ID] }));
 
     expect(response.status).toBe(400);
   });

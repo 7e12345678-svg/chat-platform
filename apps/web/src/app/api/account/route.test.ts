@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { COMPANION_ID } from "@/lib/companion/shared";
+import { getDirectKey } from "@/lib/profiles/profile";
 import { resetRateLimits } from "@/lib/rate-limit";
 import { createFakeSupabase, type FakeQuery } from "@/test/fakeSupabase";
 
@@ -190,6 +192,27 @@ describe("deleteAccountData", () => {
 
     const cleared = fake.calls.find((call) => call.table === "messages" && call.operation === "update");
     expect(cleared?.payload).toMatchObject({ content: null, image_url: null });
+  });
+
+  it("removes the chat with the AI completely: nobody else needs it", async () => {
+    const { deleteAccountData } = await vi.importActual<typeof import("@/lib/account")>("@/lib/account");
+    const AI_CHAT = "ai-chat";
+
+    const fake = createFakeSupabase((query: FakeQuery) => {
+      if (query.table === "conversation_members" && query.operation === "select") {
+        return { data: [AI_CHAT, DIRECT].map((id) => ({ conversation_id: id, role: null })), error: null };
+      }
+      if (query.table === "conversations" && query.operation === "select") {
+        const id = query.filters.find(([, column]) => column === "id")?.[2];
+        return { data: { kind: "direct", direct_key: getDirectKey(ME.id, id === AI_CHAT ? COMPANION_ID : OTHER) }, error: null };
+      }
+      return { data: query.table === "profiles" ? { avatar_url: null } : [], error: null };
+    });
+
+    await deleteAccountData(fake.client as never, ME.id);
+
+    const deleted = fake.calls.filter((call) => call.table === "conversations" && call.operation === "delete");
+    expect(deleted.map((call) => call.filters)).toEqual([[["eq", "id", AI_CHAT]]]);
   });
 });
 

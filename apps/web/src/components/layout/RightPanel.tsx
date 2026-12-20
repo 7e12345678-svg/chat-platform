@@ -8,6 +8,7 @@ import type { MessageFile, UserPresence } from "@/components/layout/ChatArea";
 import { formatAudioTime } from "@/components/chat/AudioPlayer";
 import { formatFileSize } from "@/lib/chat/attachments";
 import type { GroupMember } from "@/lib/chat/groups";
+import { isCompanion } from "@/lib/companion/shared";
 import type { Relationship } from "@/lib/friends/friend-actions";
 import { formatStatus, getInitial, type Profile } from "@/lib/profiles/profile";
 import { t } from "@/lib/i18n";
@@ -139,6 +140,8 @@ function DirectInfo({
   const otherUser = conversation.otherUser ?? null;
   const title = otherUser?.displayName ?? conversation.name;
   const isRemoteOnline = presence?.status === "online";
+  // Not somebody who is online, a friend or has stories.
+  const isAi = isCompanion(otherUser?.id);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -163,14 +166,23 @@ function DirectInfo({
           </p>
         )}
 
-        <PresenceText
-          presence={presence}
-          lastSeenText={lastSeenText}
-          className="mt-1 text-xs"
-        />
+        {isAi ? (
+          <>
+            <p className="mt-1 text-xs text-(--text-secondary)">{t("AI · not a person")}</p>
+            <p className="mt-3 text-center text-xs text-(--text-muted)">
+              {t("Claude, an AI by Anthropic, writes the answers. They can be wrong.")}
+            </p>
+          </>
+        ) : (
+          <PresenceText
+            presence={presence}
+            lastSeenText={lastSeenText}
+            className="mt-1 text-xs"
+          />
+        )}
       </section>
 
-      {otherUser && (
+      {otherUser && !isAi && (
         <section className="p-4">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-(--text-muted)">
@@ -217,19 +229,20 @@ function DirectInfo({
         </section>
       )}
 
-      {media && <MediaSection media={media} onOpenImage={onOpenImage} />}
+      {media && !isAi && <MediaSection media={media} onOpenImage={onOpenImage} />}
 
       {otherUser && relationship && onFriendAction && (
         <DirectActions
           name={otherUser.displayName}
           relationship={relationship}
           onFriendAction={onFriendAction}
+          canBefriend={!isAi}
         />
       )}
 
       {otherUser && (onReportUser || onStoryPref) && (
         <section className="space-y-1 border-t border-(--border) p-4">
-          {onStoryPref && storyPrefs && (
+          {onStoryPref && storyPrefs && !isAi && (
             <>
               <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm text-(--text-primary) hover:bg-(--surface-hover)">
                 {t("Mute their stories")}
@@ -272,10 +285,12 @@ function DirectActions({
   name,
   relationship,
   onFriendAction,
+  canBefriend,
 }: {
   name: string;
   relationship: Relationship;
   onFriendAction: (action: FriendAction) => Promise<string | void>;
+  canBefriend: boolean;
 }) {
   const [busy, setBusy] = useState<FriendAction | null>(null);
   const [confirmingBlock, setConfirmingBlock] = useState(false);
@@ -322,7 +337,7 @@ function DirectActions({
 
   return (
     <section className="space-y-1 border-t border-(--border) p-4">
-      {relationship.kind === "none" && button("add", t("Add friend"), "primary")}
+      {relationship.kind === "none" && canBefriend && button("add", t("Add friend"), "primary")}
       {relationship.kind === "incoming" && button("accept", t("Accept friend request"), "primary")}
       {relationship.kind === "outgoing" && button("cancel", t("Cancel friend request"))}
       {relationship.kind === "friend" && (
