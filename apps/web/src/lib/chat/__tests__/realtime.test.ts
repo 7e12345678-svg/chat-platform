@@ -6,7 +6,11 @@ import {
   vi,
 } from "vitest";
 
-import { subscribeToMessages } from "../realtime";
+import {
+  subscribeToInbox,
+  subscribeToMembershipChanges,
+  subscribeToMessages,
+} from "../realtime";
 
 const subscribeMock = vi.fn();
 
@@ -183,5 +187,91 @@ describe("subscribeToMessages", () => {
       },
       expect.any(Function),
     );
+  });
+});
+describe("subscribeToInbox", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    getSessionMock.mockResolvedValue({
+      data: {
+        session: {
+          access_token: "test-access-token",
+          user: { id: "user-1" },
+        },
+      },
+      error: null,
+    });
+
+    setAuthMock.mockResolvedValue(undefined);
+  });
+
+  it("listens to message inserts in all conversations (RLS limits rows)", async () => {
+    const onMessage = vi.fn();
+
+    subscribeToInbox(onMessage);
+
+    expect(onMock).toHaveBeenCalledWith(
+      "postgres_changes",
+      {
+        event: "INSERT",
+        schema: "public",
+        table: "messages",
+      },
+      expect.any(Function),
+    );
+
+    const callback = onMock.mock.calls[0][2] as (payload: {
+      new: Record<string, unknown>;
+    }) => void;
+
+    callback({ new: { id: "m1", conversation_id: "c1" } });
+
+    expect(onMessage).toHaveBeenCalledWith({
+      id: "m1",
+      conversation_id: "c1",
+    });
+
+    await vi.waitFor(() => {
+      expect(setAuthMock).toHaveBeenCalledWith("test-access-token");
+      expect(subscribeMock).toHaveBeenCalled();
+    });
+  });
+});
+
+describe("subscribeToMembershipChanges", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    getSessionMock.mockResolvedValue({
+      data: { session: { access_token: "test-access-token", user: { id: "user-1" } } },
+      error: null,
+    });
+
+    setAuthMock.mockResolvedValue(undefined);
+  });
+
+  it("listens to new conversation members", async () => {
+    const onMemberAdded = vi.fn();
+
+    subscribeToMembershipChanges(onMemberAdded);
+
+    expect(onMock).toHaveBeenCalledWith(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "conversation_members" },
+      expect.any(Function),
+    );
+
+    const callback = onMock.mock.calls[0][2] as (payload: {
+      new: Record<string, unknown>;
+    }) => void;
+
+    callback({ new: { conversation_id: "g1", user_id: "user-1" } });
+
+    expect(onMemberAdded).toHaveBeenCalledWith({ conversation_id: "g1", user_id: "user-1" });
+
+    await vi.waitFor(() => {
+      expect(subscribeMock).toHaveBeenCalled();
+    });
   });
 });

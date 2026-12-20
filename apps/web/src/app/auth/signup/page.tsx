@@ -4,6 +4,8 @@ import Link from "next/link";
 import { FormEvent, useState } from "react";
 
 export default function SignupPage() {
+  const [displayName, setDisplayName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -21,6 +23,18 @@ export default function SignupPage() {
     setValidationErrors([]);
 
     const errors: string[] = [];
+
+    const normalizedUsername = username.trim().toLowerCase();
+
+    if (!displayName.trim()) {
+      errors.push("Display name is required");
+    }
+
+    if (!/^[a-z0-9_]{3,20}$/.test(normalizedUsername)) {
+      errors.push(
+        "Username must be 3–20 characters: lowercase letters, numbers or _",
+      );
+    }
 
     if (!email.trim()) {
       errors.push("Email is required");
@@ -51,6 +65,8 @@ export default function SignupPage() {
         body: JSON.stringify({
           email,
           password,
+          username: normalizedUsername,
+          displayName: displayName.trim(),
         }),
       });
 
@@ -217,6 +233,58 @@ export default function SignupPage() {
 
             {/* Form */}
             <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+              {/* Display name + username */}
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="display-name"
+                    className="mb-2 block text-sm font-medium text-white/75"
+                  >
+                    Display name
+                  </label>
+
+                  <input
+                    id="display-name"
+                    name="display-name"
+                    type="text"
+                    autoComplete="name"
+                    maxLength={50}
+                    placeholder="Your name"
+                    value={displayName}
+                    onChange={(event) => setDisplayName(event.target.value)}
+                    className="w-full rounded-2xl border border-white/10 bg-black/20 px-4 py-3.5 text-sm text-white outline-none transition-all placeholder:text-white/25 focus:border-blue-400/40 focus:bg-black/30 focus:ring-4 focus:ring-blue-500/10 sm:py-4"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="username"
+                    className="mb-2 block text-sm font-medium text-white/75"
+                  >
+                    Username
+                  </label>
+
+                  <div className="flex items-center rounded-2xl border border-white/10 bg-black/20 transition-all focus-within:border-blue-400/40 focus-within:ring-4 focus-within:ring-blue-500/10">
+                    <span className="pl-4 text-sm text-white/35">@</span>
+                    <input
+                      id="username"
+                      name="username"
+                      type="text"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      maxLength={20}
+                      placeholder="username"
+                      value={username}
+                      onChange={(event) =>
+                        setUsername(event.target.value.toLowerCase())
+                      }
+                      className="min-w-0 flex-1 bg-transparent py-3.5 pr-4 pl-1 text-sm text-white outline-none placeholder:text-white/25 sm:py-4"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* Email */}
               <div>
                 <label

@@ -1,0 +1,103 @@
+import { NextResponse } from "next/server";
+
+/* ============================================================
+ * RATE LIMITS (in memory, per server process)
+ *
+ * Sliding window per key (usually "<action>:<userId>"). Good
+ * enough for one server; with several instances, move this to
+ * a shared store such as Redis so limits are global.
+ * ============================================================ */
+
+export interface RateLimitRule {
+  /** Requests allowed per window. */
+  limit: number;
+  windowMs: number;
+}
+
+export const RATE_LIMITS = {
+  sendMessage: { limit: 30, windowMs: 10_000 },
+  upload: { limit: 20, windowMs: 60_000 },
+  friendRequest: { limit: 20, windowMs: 60 * 60_000 },
+  search: { limit: 60, windowMs: 60_000 },
+  callSignal: { limit: 600, windowMs: 60_000 },
+  linkPreview: { limit: 60, windowMs: 60_000 },
+  password: { limit: 5, windowMs: 15 * 60_000 },
+  vote: { limit: 60, windowMs: 60_000 },
+  story: { limit: 30, windowMs: 60 * 60_000 },
+  groupCall: { limit: 30, windowMs: 60_000 },
+  report: { limit: 10, windowMs: 60 * 60_000 },
+  mfa: { limit: 10, windowMs: 15 * 60_000 },
+  post: { limit: 30, windowMs: 60 * 60_000 },
+  postUpload: { limit: 60, windowMs: 60 * 60_000 },
+  postInteract: { limit: 120, windowMs: 60_000 },
+} satisfies Record<string, RateLimitRule>;
+
+export type RateLimitName = keyof typeof RATE_LIMITS;
+
+const hits = new Map<string, number[]>();
+let lastSweep = 0;
+
+/** Drop old entries now and then so the map can't grow forever. */
+function sweep(now: number) {
+  if (now - lastSweep < 60_000) {
+    return;
+  }
+
+  lastSweep = now;
+  const longestWindow = Math.max(...Object.values(RATE_LIMITS).map((rule) => rule.windowMs));
+
+  for (const [key, times] of hits) {
+    if (times.length === 0 || now - times[times.length - 1] > longestWindow) {
+      hits.delete(key);
+    }
+  }
+}
+
+/**
+ * Record one request. Returns 0 when allowed, otherwise the
+ * number of seconds to wait.
+ */
+export function checkRateLimit(
+  name: RateLimitName,
+  subject: string,
+  now: number = Date.now(),
+): number {
+  const rule: RateLimitRule = RATE_LIMITS[name];
+  const key = `${name}:${subject}`;
+
+  sweep(now);
+
+  const recent = (hits.get(key) ?? []).filter((time) => now - time < rule.windowMs);
+
+  if (recent.length >= rule.limit) {
+    hits.set(key, recent);
+    return Math.max(1, Math.ceil((rule.windowMs - (now - recent[0])) / 1000));
+  }
+
+  recent.push(now);
+  hits.set(key, recent);
+  return 0;
+}
+
+/** 429 response, or null when the request may go ahead. */
+export function rateLimitResponse(name: RateLimitName, subject: string) {
+  const retryAfter = checkRateLimit(name, subject);
+
+  if (!retryAfter) {
+    return null;
+  }
+
+  return NextResponse.json(
+    {
+      success: false,
+      message: `Too many requests. Try again in ${retryAfter} second${retryAfter === 1 ? "" : "s"}.`,
+    },
+    { status: 429, headers: { "Retry-After": String(retryAfter) } },
+  );
+}
+
+/** For tests. */
+export function resetRateLimits() {
+  hits.clear();
+  lastSweep = 0;
+}

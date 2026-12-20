@@ -1,62 +1,306 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { RightPanel, type RightPanelConversation } from "../RightPanel";
 
-import { RightPanel } from "../RightPanel";
+const directConversation: RightPanelConversation = {
+  name: "Sopheak",
+  fallback: "S",
+  kind: "direct",
+  otherUser: {
+    id: "11111111-1111-4111-8111-111111111111",
+    username: "sopheak",
+    displayName: "Sopheak",
+    avatarUrl: null,
+  },
+};
+
+function getMembersSection() {
+  const heading = screen.getByRole("heading", { name: /members/i });
+  const section = heading.closest("section");
+  expect(section).not.toBeNull();
+  return within(section!);
+}
 
 describe("RightPanel", () => {
+  afterEach(cleanup);
+
+  it("shows an empty state when no conversation is selected", () => {
+    render(<RightPanel conversation={null} />);
+
+    expect(
+      screen.getByText("Select a conversation to see its details."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /members/i })).toBeNull();
+  });
+
   it("does not show temporary presence test controls", () => {
     render(
       <RightPanel
-        conversationName="Sopheak"
-        presence={{
-          status: "online",
-        }}
+        conversation={directConversation}
+        presence={{ status: "online" }}
       />,
     );
 
-    expect(
-      screen.queryByRole("button", {
-        name: /online/i,
-      }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /online/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /offline/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /last seen/i })).toBeNull();
+  });
 
-    expect(
-      screen.queryByRole("button", {
-        name: /offline/i,
-      }),
-    ).toBeNull();
+  it("shows the other user's real name and username", () => {
+    render(<RightPanel conversation={directConversation} />);
 
-    expect(
-      screen.queryByRole("button", {
-        name: /last seen/i,
-      }),
-    ).toBeNull();
+    expect(screen.getByRole("heading", { name: "Sopheak" })).toBeTruthy();
+    expect(screen.getByText("@sopheak")).toBeTruthy();
+  });
+
+  it("shows the current user as online when current user presence is online", () => {
+    render(
+      <RightPanel
+        conversation={directConversation}
+        presence={{ status: "online" }}
+        currentUserPresence={{ status: "online" }}
+      />,
+    );
+
+    const members = getMembersSection();
+
+    expect(members.getByText("You")).toBeTruthy();
+    expect(members.getAllByText("Online")).toHaveLength(2);
+    expect(members.queryByText("Offline")).toBeNull();
+  });
+
+  it("shows last seen text when the other user is offline", () => {
+    render(
+      <RightPanel
+        conversation={directConversation}
+        presence={{ status: "offline" }}
+        lastSeenText="Last seen 5m ago"
+      />,
+    );
+
+    const members = getMembersSection();
+
+    expect(members.getByText("Last seen 5m ago")).toBeTruthy();
+    expect(members.getByText("Offline")).toBeTruthy();
+  });
+
+  it("shows a loading state until group members arrive (no fake members)", () => {
+    render(
+      <RightPanel
+        conversation={{ name: "Team", fallback: "T", kind: "group" }}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Team" })).toBeTruthy();
+    expect(screen.getByText("Loading members…")).toBeTruthy();
+    expect(screen.queryByText("Y")).toBeNull();
   });
 });
 
- it("shows the current user as online when current user presence is online", () => {
-  render(
-    <RightPanel
-      conversationName="Sopheak"
-      presence={{ status: "online" }}
-      currentUserPresence={{ status: "online" }}
-    />,
-  );
+describe("RightPanel (group)", () => {
+  afterEach(cleanup);
 
-  const membersHeadings = screen.getAllByRole("heading", {
-  name: /members/i,
+  const owner = {
+    id: "11111111-1111-4111-8111-111111111111",
+    username: "owner",
+    displayName: "Owner",
+    avatarUrl: null,
+  };
+  const dara = {
+    id: "22222222-2222-4222-8222-222222222222",
+    username: "dara",
+    displayName: "Dara",
+    avatarUrl: null,
+  };
+
+  const members = [
+    { user: owner, role: "owner" as const, joinedAt: "2026-12-01" },
+    { user: dara, role: "member" as const, joinedAt: "2026-12-02" },
+  ];
+
+  const group = { name: "Team", fallback: "T", kind: "group" as const, memberCount: 2 };
+
+  const getUserStatus = (user: { id: string }) =>
+    user.id === dara.id
+      ? { online: true, text: "Online" }
+      : { online: false, text: "Offline" };
+
+  it("lists members with owner badge and online count", () => {
+    render(
+      <RightPanel
+        conversation={group}
+        currentUser={owner}
+        members={members}
+        getUserStatus={getUserStatus}
+      />,
+    );
+
+    expect(screen.getByText("2 members · 1 online")).toBeTruthy();
+    expect(screen.getByText("Owner", { selector: "span" })).toBeTruthy();
+    expect(screen.getByText("(you)")).toBeTruthy();
+  });
+
+  it("lets the owner remove a member after confirming", async () => {
+    const onRemoveMember = vi.fn(async () => undefined);
+
+    render(
+      <RightPanel
+        conversation={group}
+        currentUser={owner}
+        members={members}
+        getUserStatus={getUserStatus}
+        onRemoveMember={onRemoveMember}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Dara" }));
+    expect(onRemoveMember).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() => {
+      expect(onRemoveMember).toHaveBeenCalledWith(dara.id);
+    });
+  });
+
+  it("does not show remove buttons to regular members", () => {
+    render(
+      <RightPanel
+        conversation={group}
+        currentUser={dara}
+        members={members}
+        onRemoveMember={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+  });
+
+  it("renames the group", async () => {
+    const onRenameGroup = vi.fn(async () => undefined);
+
+    render(
+      <RightPanel
+        conversation={group}
+        currentUser={dara}
+        members={members}
+        onRenameGroup={onRenameGroup}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename group" }));
+    fireEvent.change(screen.getByLabelText("Group name"), {
+      target: { value: " New name " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(onRenameGroup).toHaveBeenCalledWith("New name");
+    });
+  });
+
+  it("leaves the group after confirming and shows errors", async () => {
+    const onLeaveGroup = vi.fn(async () => "Failed to update members");
+
+    render(
+      <RightPanel
+        conversation={group}
+        currentUser={dara}
+        members={members}
+        onLeaveGroup={onLeaveGroup}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave group" }));
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+
+    expect(await screen.findByText("Failed to update members")).toBeTruthy();
+    expect(onLeaveGroup).toHaveBeenCalledTimes(1);
+  });
 });
 
-const membersHeading = membersHeadings[membersHeadings.length - 1];
+describe("RightPanel friend + block actions", () => {
+  afterEach(cleanup);
 
-  const membersSection = membersHeading.closest("section");
+  it("adds a friend", async () => {
+    const onFriendAction = vi.fn(() => Promise.resolve());
 
-  expect(membersSection).not.toBeNull();
+    render(
+      <RightPanel
+        conversation={directConversation}
+        relationship={{ kind: "none" }}
+        onFriendAction={onFriendAction}
+      />,
+    );
 
-  const members = within(membersSection!);
+    fireEvent.click(screen.getByRole("button", { name: "Add friend" }));
 
-  expect(members.getByText("Y")).toBeTruthy();
-  expect(members.getAllByText("Online").length).toBeGreaterThanOrEqual(2);
-  expect(members.queryByText("Offline")).toBeNull();
+    await waitFor(() => expect(onFriendAction).toHaveBeenCalledWith("add"));
+  });
+
+  it("asks before blocking", async () => {
+    const onFriendAction = vi.fn(() => Promise.resolve());
+
+    render(
+      <RightPanel
+        conversation={directConversation}
+        relationship={{ kind: "friend", requestId: "r1" }}
+        onFriendAction={onFriendAction}
+      />,
+    );
+
+    expect(screen.getByText("✓ Friends")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Block Sopheak" }));
+    expect(onFriendAction).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Block" }));
+
+    await waitFor(() => expect(onFriendAction).toHaveBeenCalledWith("block"));
+  });
+
+  it("offers unblock for a blocked person", () => {
+    render(
+      <RightPanel
+        conversation={directConversation}
+        relationship={{ kind: "blocked" }}
+        onFriendAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Unblock" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add friend" })).toBeNull();
+  });
+});
+
+describe("RightPanel shared media", () => {
+  afterEach(cleanup);
+
+  const media = {
+    photos: [{ id: "p1", url: "https://x/a.png" }],
+    files: [
+      { id: "f1", name: "voice-message.webm", size: 100, type: "audio/webm", url: "u", voiceDurationMs: 4000 },
+      { id: "f2", name: "report.pdf", size: 2048, type: "application/pdf", url: "u2" },
+    ],
+  };
+
+  it("opens a photo in the viewer", () => {
+    const onOpenImage = vi.fn();
+
+    render(<RightPanel conversation={directConversation} media={media} onOpenImage={onOpenImage} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open photo" }));
+    expect(onOpenImage).toHaveBeenCalledWith("p1");
+  });
+
+  it("lists files and voice messages", () => {
+    render(<RightPanel conversation={directConversation} media={media} />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Files (2)" }));
+
+    expect(screen.getByText("Voice message")).toBeTruthy();
+    expect(screen.getByText("0:04")).toBeTruthy();
+    expect(screen.getByText("report.pdf")).toBeTruthy();
+  });
 });

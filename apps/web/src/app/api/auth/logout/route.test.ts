@@ -33,5 +33,7 @@ describe("POST /api/auth/logout", () => {
 
     expect(result.success).toBe(true);
     expect(signOut).toHaveBeenCalledTimes(1);
+    // Only this browser: other devices stay signed in.
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 });

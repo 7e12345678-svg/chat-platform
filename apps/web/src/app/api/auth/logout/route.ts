@@ -5,7 +5,10 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 export async function POST() {
   const supabase = await createSupabaseServerClient();
 
-  const { error } = await supabase.auth.signOut();
+  // "local": end only this browser's session. The default
+  // ("global") would also sign the user out on every other
+  // device and browser window.
+  const { error } = await supabase.auth.signOut({ scope: "local" });
 
   if (error) {
     return NextResponse.json(

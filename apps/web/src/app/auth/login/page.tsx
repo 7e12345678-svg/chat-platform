@@ -1,8 +1,7 @@
 "use client";
 
-import { setSelection } from "@testing-library/user-event/dist/cjs/event/selection/setSelection.js";
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -12,6 +11,51 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  // Step 2 of sign-in for accounts with two-factor login.
+  const [mfaStep, setMfaStep] = useState(false);
+  const [code, setCode] = useState("");
+
+  // /auth/login?mfa=1: signed in with the password already.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (new URLSearchParams(window.location.search).get("mfa") === "1") {
+        setMfaStep(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  async function handleVerifyCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setIsLoading(true);
+
+    try {
+      const response = await fetch("/api/auth/mfa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "verify", code }),
+      });
+      const result = await response.json().catch(() => null);
+
+      if (!response.ok || !result?.success) {
+        setError(result?.message ?? "Verification failed");
+        return;
+      }
+
+      window.location.href = "/";
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handleCancelMfa() {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    setMfaStep(false);
+    setCode("");
+    setError("");
+    window.history.replaceState(null, "", "/auth/login");
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,6 +101,12 @@ password,
 
  if (!response.ok || !result.success) {
   setError(result.message ?? "Login failed");
+  return;
+ }
+
+ if (result.data?.mfaRequired) {
+  setPassword("");
+  setMfaStep(true);
   return;
  }
 
@@ -199,6 +249,54 @@ password,
                 </button>
               </div>
 
+              {mfaStep ? (
+                <form onSubmit={handleVerifyCode} className="space-y-5">
+                  <div className="rounded-2xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-sm text-blue-100">
+                    🔐 Two-factor login is on. Open your authenticator app and enter the 6-digit code.
+                  </div>
+
+                  <div>
+                    <label htmlFor="mfa-code" className="mb-2 block text-sm font-medium text-white/80">
+                      Authentication code
+                    </label>
+                    <div className="rounded-2xl border border-white/10 bg-[#0b1223]/90 focus-within:border-blue-400/60 focus-within:ring-4 focus-within:ring-blue-500/10">
+                      <input
+                        id="mfa-code"
+                        autoFocus
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={7}
+                        placeholder="123456"
+                        value={code}
+                        onChange={(event) => setCode(event.target.value.replace(/[^\d ]/g, ""))}
+                        className="w-full rounded-2xl bg-transparent px-4 py-4 text-center text-2xl tracking-[0.4em] text-white outline-none placeholder:text-white/20"
+                      />
+                    </div>
+                  </div>
+
+                  {error && (
+                    <div role="alert" className="rounded-2xl border border-rose-400/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                      {error}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isLoading || code.replace(/\s/g, "").length !== 6}
+                    className="w-full rounded-2xl bg-gradient-to-r from-sky-500 via-blue-500 to-violet-500 px-5 py-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isLoading ? "Checking..." : "Verify →"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelMfa()}
+                    className="w-full text-sm text-white/50 hover:text-white/80"
+                  >
+                    Use a different account
+                  </button>
+                </form>
+              ) : (
               <form onSubmit={handleSubmit} className="space-y-5">
                 <div>
                   <label
@@ -304,6 +402,7 @@ password,
                   <span className="absolute inset-0 bg-white/10 opacity-0 transition-opacity group-hover:opacity-100" />
                 </button>
               </form>
+              )}
 
               <div className="my-8 flex items-center gap-4">
                 <div className="h-px flex-1 bg-white/8" />

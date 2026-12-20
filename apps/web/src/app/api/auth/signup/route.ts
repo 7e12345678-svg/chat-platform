@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 
 import { createClient } from "@supabase/supabase-js";
 
+import {
+  DisplayNameSchema,
+  UsernameSchema,
+} from "@/lib/profiles/profile";
+import { createSupabaseAdminClient } from "@/lib/supabase/server";
+
 /**
  * ============================================================
  * SIGNUP API
@@ -109,6 +115,84 @@ export async function POST(request: Request) {
    * 4. Create Supabase Auth client
    * ----------------------------------------------------------
    */
+  /**
+   * ----------------------------------------------------------
+   * 3b. Optional profile fields
+   *
+   * Stored in user metadata; the on_auth_user_created trigger
+   * (supabase/migrations/…_private_messenger.sql) creates the
+   * profile from them.
+   * ----------------------------------------------------------
+   */
+  let username: string | undefined;
+  let displayName: string | undefined;
+
+  if (body.username !== undefined && body.username !== "") {
+    const parsed = UsernameSchema.safeParse(body.username);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: parsed.error.issues[0].message,
+        },
+        { status: 400 },
+      );
+    }
+
+    username = parsed.data;
+  }
+
+  if (body.displayName !== undefined && body.displayName !== "") {
+    const parsed = DisplayNameSchema.safeParse(body.displayName);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: parsed.error.issues[0].message,
+        },
+        { status: 400 },
+      );
+    }
+
+    displayName = parsed.data;
+  }
+
+  if (username) {
+    const { data: takenProfile, error: usernameError } =
+      await createSupabaseAdminClient()
+        .from("profiles")
+        .select("id")
+        .eq("username", username)
+        .maybeSingle();
+
+    if (usernameError) {
+      console.error(
+        "Failed to check username:",
+        usernameError,
+      );
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Failed to check username",
+        },
+        { status: 500 },
+      );
+    }
+
+    if (takenProfile) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "That username is already taken",
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   const supabase = createSupabaseAuthClient();
 
   /**
@@ -120,6 +204,18 @@ export async function POST(request: Request) {
     await supabase.auth.signUp({
       email,
       password,
+      ...(username || displayName
+        ? {
+            options: {
+              data: {
+                ...(username ? { username } : {}),
+                ...(displayName
+                  ? { display_name: displayName }
+                  : {}),
+              },
+            },
+          }
+        : {}),
     });
 
   /**

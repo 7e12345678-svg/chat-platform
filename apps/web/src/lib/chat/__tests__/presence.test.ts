@@ -1,186 +1,89 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   getCurrentUserId,
-  subscribeToPresence,
+  ONLINE_USERS_CHANNEL,
+  subscribeToOnlineUsers,
 } from "../presence";
 
-const subscribeMock = vi.fn(
-  (callback: (status: string) => void) => {
-    callback("SUBSCRIBED");
-  },
-);
-
-const trackMock = vi.fn();
-
-const presenceStateMock = vi.fn(() => ({
-  "user-1": [
-    {
-      userId: "user-1",
-      onlineAt: "2026-09-17T08:00:00.000Z",
-    },
-  ],
-}));
+const handlers: Record<string, () => void> = {};
 
 const presenceChannel = {
-  on: vi.fn(),
-  subscribe: subscribeMock,
-  track: trackMock,
-  untrack: vi.fn(),
-  presenceState: presenceStateMock,
+  on: vi.fn((_type: string, filter: { event: string }, handler: () => void) => {
+    handlers[filter.event] = handler;
+    return presenceChannel;
+  }),
+  subscribe: vi.fn((callback: (status: string) => void) => {
+    callback("SUBSCRIBED");
+    return presenceChannel;
+  }),
+  track: vi.fn(async () => "ok"),
+  presenceState: vi.fn(() => ({
+    "user-1": [{ userId: "user-1" }],
+    "user-2": [{ userId: "user-2" }],
+  })),
 };
 
-const channelMock = vi.fn(
-  () => presenceChannel,
-);
-
-const getChannelsMock = vi.fn(
-  () => [] as Array<{ topic: string }>,
-);
-
+const channelMock = vi.fn(() => presenceChannel);
+const getChannelsMock = vi.fn(() => [] as Array<{ topic: string }>);
 const removeChannelMock = vi.fn();
-
-const getUserMock = vi.fn(
-  async (): Promise<{
-    data: {
-      user: {
-        id: string;
-      } | null;
-    };
-    error: null;
-  }> => ({
-    data: {
-      user: {
-        id: "user-1",
-      },
-    },
-    error: null,
-  }),
-);
+const getUserMock = vi.fn();
 
 vi.mock("@/lib/supabase/client", () => ({
   createSupabaseBrowserClient: () => ({
     channel: channelMock,
     getChannels: getChannelsMock,
     removeChannel: removeChannelMock,
-
-    auth: {
-      getUser: getUserMock,
-    },
+    auth: { getUser: getUserMock },
   }),
 }));
 
-describe("subscribeToPresence", () => {
-  it("creates a presence channel for the conversation", () => {
-    subscribeToPresence(
-      "sopheak",
-      "user-1",
-      vi.fn(),
-    );
+beforeEach(() => {
+  vi.clearAllMocks();
+  getChannelsMock.mockReturnValue([]);
+});
 
-    expect(channelMock).toHaveBeenCalledWith(
-      "presence:sopheak",
-      {
-        config: {
-          presence: {
-            key: "user-1",
-          },
-        },
-      },
-    );
-  });
+describe("subscribeToOnlineUsers", () => {
+  it("joins one app-wide channel keyed by user id and tracks the user", () => {
+    subscribeToOnlineUsers("user-1", vi.fn());
 
-  it("removes an existing presence channel before subscribing again", () => {
-    getChannelsMock.mockReturnValue([
-      {
-        topic:
-          "realtime:presence:sopheak",
-      },
-    ]);
-
-    subscribeToPresence(
-      "sopheak",
-      "user-1",
-      vi.fn(),
-    );
-
-    expect(
-      removeChannelMock,
-    ).toHaveBeenCalled();
-  });
-
-  it("tracks the current user as online", () => {
-    subscribeToPresence(
-      "sopheak",
-      "user-1",
-      vi.fn(),
-    );
-
-    expect(trackMock).toHaveBeenCalledWith({
-      userId: "user-1",
-      onlineAt: expect.any(String),
+    expect(channelMock).toHaveBeenCalledWith(ONLINE_USERS_CHANNEL, {
+      config: { presence: { key: "user-1" } },
     });
+    expect(presenceChannel.track).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1" }),
+    );
   });
 
-  it("reports the latest presence state when presence sync occurs", () => {
-    const onPresenceChange = vi.fn();
+  it("reports online user ids on sync", () => {
+    const onChange = vi.fn();
 
-    subscribeToPresence(
-      "sopheak",
-      "user-1",
-      onPresenceChange,
-    );
+    subscribeToOnlineUsers("user-1", onChange);
+    handlers.sync();
 
-    const syncHandler =
-      presenceChannel.on.mock.calls.find(
-        ([event, config]) =>
-          event === "presence" &&
-          config?.event === "sync",
-      )?.[2];
+    expect(onChange).toHaveBeenCalledWith(["user-1", "user-2"]);
+  });
 
-    expect(syncHandler).toEqual(
-      expect.any(Function),
-    );
+  it("removes a leftover channel with the same topic", () => {
+    const leftover = { topic: `realtime:${ONLINE_USERS_CHANNEL}` };
+    getChannelsMock.mockReturnValue([leftover]);
 
-    syncHandler();
+    subscribeToOnlineUsers("user-1", vi.fn());
 
-    expect(
-      presenceStateMock,
-    ).toHaveBeenCalled();
-
-    expect(
-      onPresenceChange,
-    ).toHaveBeenCalledWith({
-      "user-1": [
-        {
-          userId: "user-1",
-          onlineAt:
-            "2026-09-17T08:00:00.000Z",
-        },
-      ],
-    });
+    expect(removeChannelMock).toHaveBeenCalledWith(leftover);
   });
 });
 
 describe("getCurrentUserId", () => {
-  it("gets the authenticated user id", async () => {
-    expect(
-      await getCurrentUserId(),
-    ).toBe("user-1");
+  it("returns the signed-in user's id", async () => {
+    getUserMock.mockResolvedValue({ data: { user: { id: "user-1" } }, error: null });
+
+    await expect(getCurrentUserId()).resolves.toBe("user-1");
   });
 
-  it("returns null when there is no authenticated user", async () => {
-    getUserMock.mockImplementationOnce(
-      async () => ({
-        data: {
-          user: null,
-        },
-        error: null,
-      }),
-    );
+  it("returns null when signed out", async () => {
+    getUserMock.mockResolvedValue({ data: { user: null }, error: null });
 
-    expect(
-      await getCurrentUserId(),
-    ).toBeNull();
+    await expect(getCurrentUserId()).resolves.toBeNull();
   });
 });

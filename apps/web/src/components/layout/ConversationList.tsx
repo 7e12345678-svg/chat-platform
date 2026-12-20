@@ -1,18 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
+import { t } from "@/lib/i18n";
+import {
+  EMPTY_SETTINGS,
+  isMuted,
+  type ChatFolder,
+  type ChatSettings,
+  type SettingsPatch,
+} from "@/lib/chat/organize";
 
 /* ============================================================
  * TYPES
  * ============================================================ */
 
 /**
- * Represents one conversation shown in the conversation list.
- *
- * This is temporary mock data.
- * Real data will come from the backend later.
+ * One conversation shown in the list (from GET /api/conversations).
  */
 interface Conversation {
   id: string;
@@ -21,9 +26,17 @@ interface Conversation {
   time?: string;
   fallback: string;
   online?: boolean;
-  unread?: number;
   typing?: boolean;
+  /** ISO timestamp of the last activity. */
+  updatedAt?: string;
+  otherUser?: {
+    username: string;
+    avatarUrl: string | null;
+  } | null;
 }
+
+/** "all", "unread", "archived" or a folder id. */
+export type ChatTab = string;
 
 /**
  * Props received from the parent page.
@@ -32,69 +45,175 @@ export interface ConversationListProps {
   selectedConversationId: string;
   onSelectConversation: (conversationId: string) => void;
   unreadCounts: Record<string, number>;
+  /** Unread messages that @mention me, per conversation. */
+  mentionCounts?: Record<string, number>;
   lastMessagePreviewByConversation: Record<string, string>;
   lastMessageTimeByConversation: Record<string, string>;
   conversations: Conversation[];
-isLoading?: boolean;
+  isLoading?: boolean;
+  /**
+   * Last activity per conversation in ms (newest message,
+   * including ones received after the list was loaded).
+   */
+  lastActivityByConversation?: Record<string, number>;
+  /** Opens the "New message" dialog. */
+  onNewConversation?: () => void;
+  /** Shown above the search box (the stories bar). */
+  header?: React.ReactNode;
+  /** My mute / archive / pin / folder settings per chat. */
+  settingsByConversation?: Record<string, ChatSettings>;
+  folders?: ChatFolder[];
+  onUpdateSettings?: (conversationId: string, patch: SettingsPatch) => void;
+  onManageFolders?: () => void;
+  /** Search inside all messages. */
+  onOpenSearch?: () => void;
+  onOpenStarred?: () => void;
+  /** Phones (no sidebar): open the photo/video feed. */
+  onOpenFeed?: () => void;
 }
 
-
 /* ============================================================
- * MOCK DATA
+ * HELPERS
  * ============================================================ */
 
-/**
- * Temporary conversation data.
- *
- * Later:
- * API → PostgreSQL → Page State → ConversationList
- */
-const conversations: Conversation[] = [
-  {
-    id: "sopheak",
-    name: "Sopheak",
-    preview: "Hello, how are you?",
-    time: "2m",
-    fallback: "S",
-    online: true,
-    unread: 2,
-    typing: false,
-  },
-  {
-    id: "dara",
-    name: "Dara",
-    preview: "See you tomorrow!",
-    time: "5m",
-    fallback: "D",
-    online: true,
-    typing: false,
-  },
-  {
-    id: "vanna",
-    name: "Vanna",
-    preview: "Thanks for your help.",
-    time: "10m",
-    fallback: "V",
-    typing: false,
-  },
-  {
-    id: "development-team",
-    name: "Development Team",
-    preview: "The new feature is ready.",
-    time: "25m",
-    fallback: "D",
-    unread: 5,
-    typing: false,
-  },
-  {
-    id: "family",
-    name: "Family",
-    preview: "Dinner at 7:00 PM.",
-    time: "1h",
-    fallback: "F",
-    typing: false,
-  },
+/** Milliseconds since epoch, or null when unknown/invalid. */
+function toTimestamp(value?: string | null): number | null {
+  if (!value) {
+    return null;
+  }
+
+  const timestamp = Date.parse(value);
+
+  return Number.isNaN(timestamp) ? null : timestamp;
+}
+
+const MUTE_OPTIONS: { label: string; minutes: number }[] = [
+  { label: "For 1 hour", minutes: 60 },
+  { label: "For 8 hours", minutes: 8 * 60 },
+  { label: "For 1 week", minutes: 7 * 24 * 60 },
+  { label: "Until I turn it back on", minutes: -1 },
 ];
+
+const menuItemClass =
+  "flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-(--text-primary) hover:bg-(--surface-hover)";
+
+/* ============================================================
+ * CHAT MENU (pin / mute / archive / folder)
+ * ============================================================ */
+
+function ChatMenu({
+  settings,
+  folders,
+  onUpdate,
+  onClose,
+}: {
+  settings: ChatSettings;
+  folders: ChatFolder[];
+  onUpdate: (patch: SettingsPatch) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<"main" | "mute" | "folder">("main");
+  const muted = isMuted(settings);
+
+  useEffect(() => {
+    const close = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        onClose();
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", escape);
+
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [onClose]);
+
+  const choose = (patch: SettingsPatch) => {
+    onUpdate(patch);
+    onClose();
+  };
+
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      className="absolute right-2 top-12 z-30 w-56 overflow-hidden rounded-lg border border-(--border) bg-(--surface) py-1 shadow-xl"
+    >
+      {view === "main" && (
+        <>
+          <button type="button" role="menuitem" className={menuItemClass} onClick={() => choose({ pinned: !settings.pinnedAt })}>
+            📌 {settings.pinnedAt ? t("Unpin") : t("Pin to top")}
+          </button>
+
+          {muted ? (
+            <button type="button" role="menuitem" className={menuItemClass} onClick={() => choose({ muteMinutes: null })}>
+              🔔 {t("Unmute")}
+            </button>
+          ) : (
+            <button type="button" role="menuitem" className={menuItemClass} onClick={() => setView("mute")}>
+              🔕 {t("Mute notifications")} ›
+            </button>
+          )}
+
+          <button type="button" role="menuitem" className={menuItemClass} onClick={() => setView("folder")}>
+            🗂️ {t("Move to folder")} ›
+          </button>
+
+          <button type="button" role="menuitem" className={menuItemClass} onClick={() => choose({ archived: !settings.archivedAt })}>
+            🗄️ {settings.archivedAt ? t("Unarchive") : t("Archive")}
+          </button>
+        </>
+      )}
+
+      {view === "mute" &&
+        MUTE_OPTIONS.map((option) => (
+          <button
+            key={option.minutes}
+            type="button"
+            role="menuitem"
+            className={menuItemClass}
+            onClick={() => choose({ muteMinutes: option.minutes })}
+          >
+            {t(option.label)}
+          </button>
+        ))}
+
+      {view === "folder" && (
+        <>
+          {folders.length === 0 && (
+            <p className="px-3 py-2 text-xs text-(--text-muted)">{t("No folders yet")}</p>
+          )}
+
+          {folders.map((folder) => (
+            <button
+              key={folder.id}
+              type="button"
+              role="menuitem"
+              className={menuItemClass}
+              onClick={() => choose({ folderId: folder.id })}
+            >
+              <span className="w-4">{settings.folderId === folder.id ? "✓" : ""}</span>
+              {folder.name}
+            </button>
+          ))}
+
+          {settings.folderId && (
+            <button type="button" role="menuitem" className={menuItemClass} onClick={() => choose({ folderId: null })}>
+              ✕ {t("Remove from folder")}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 /* ============================================================
  * COMPONENT
@@ -103,15 +222,9 @@ const conversations: Conversation[] = [
 /**
  * ConversationList
  *
- * Displays:
- * - Search input
- * - Conversation items
- * - Active conversation
- * - Unread message count
- * - Online status
- * - Typing preview
- *
- * The selected conversation is controlled by the parent.
+ * Tabs (All / Unread / folders / Archived), pinned chats on
+ * top, muted chats with a 🔕 and a grey badge, a per-chat menu
+ * (⋯ button or right click).
  */
 export function ConversationList({
   conversations,
@@ -119,127 +232,188 @@ export function ConversationList({
   selectedConversationId,
   onSelectConversation,
   unreadCounts,
+  mentionCounts = {},
   lastMessagePreviewByConversation,
   lastMessageTimeByConversation,
+  lastActivityByConversation = {},
+  onNewConversation,
+  header,
+  settingsByConversation = {},
+  folders = [],
+  onUpdateSettings,
+  onManageFolders,
+  onOpenSearch,
+  onOpenStarred,
+  onOpenFeed,
 }: ConversationListProps) {
-  
-  /* ==========================================================
-   * SEARCH STATE
-   * ========================================================== */
-
   const [searchQuery, setSearchQuery] = useState("");
+  const [tab, setTab] = useState<ChatTab>("all");
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+
+  const settingsOf = (id: string) => settingsByConversation[id] ?? EMPTY_SETTINGS;
+
+  // A deleted folder's tab falls back to "All".
+  const activeTab =
+    tab === "all" || tab === "unread" || tab === "archived" || folders.some((folder) => folder.id === tab)
+      ? tab
+      : "all";
+
+  const archivedCount = conversations.filter((conversation) => settingsOf(conversation.id).archivedAt).length;
 
   /* ==========================================================
-   * FILTER CONVERSATIONS
+   * FILTER + SORT
    * ========================================================== */
 
-  const filteredConversations = useMemo(() => {
+  const visibleConversations = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
+    const settingsFor = (id: string) => settingsByConversation[id] ?? EMPTY_SETTINGS;
 
-    // Empty search → show all conversations.
-    if (!query) {
-      return conversations;
-    }
+    const filtered = conversations.filter((conversation) => {
+      const settings = settingsFor(conversation.id);
 
-    // Search by conversation name.
-    return conversations.filter((conversation) =>
-      conversation.name.toLowerCase().includes(query),
-    );
-    }, [conversations, searchQuery]);
+      if (query && !conversation.name.toLowerCase().includes(query)) {
+        return false;
+      }
 
-  // ============================================================
-// SORT BY LATEST MESSAGE
-// Conversation with the newest message appears first.
-// ============================================================
-const sortedConversations = [
-  ...filteredConversations,
-].sort((a, b) => {
-  const timeA =
-    lastMessageTimeByConversation[a.id] ??
-    a.time;
+      if (activeTab === "archived") {
+        return Boolean(settings.archivedAt);
+      }
 
-  const timeB =
-    lastMessageTimeByConversation[b.id] ??
-    b.time;
+      // Archived chats live only in their tab (but searching finds them).
+      if (settings.archivedAt && !query) {
+        return false;
+      }
 
-  const timestampA = new Date(
-    `1970-01-01 ${timeA}`,
-  ).getTime();
+      if (activeTab === "unread") {
+        return (unreadCounts[conversation.id] ?? 0) > 0 || conversation.id === selectedConversationId;
+      }
 
-  const timestampB = new Date(
-    `1970-01-01 ${timeB}`,
-  ).getTime();
+      if (activeTab !== "all") {
+        return settings.folderId === activeTab;
+      }
 
-  return timestampB - timestampA;
-});
+      return true;
+    });
+
+    return filtered
+      .map((conversation, index) => ({
+        conversation,
+        index,
+        pinned: toTimestamp(settingsFor(conversation.id).pinnedAt),
+        activity: lastActivityByConversation[conversation.id] ?? toTimestamp(conversation.updatedAt),
+      }))
+      .sort((a, b) => {
+        // Pinned first (in pin order), then newest activity.
+        if (a.pinned !== null || b.pinned !== null) {
+          if (a.pinned === null) return 1;
+          if (b.pinned === null) return -1;
+          return a.pinned - b.pinned;
+        }
+
+        if (a.activity === null && b.activity === null) return a.index - b.index;
+        if (a.activity === null) return 1;
+        if (b.activity === null) return -1;
+
+        return b.activity - a.activity || a.index - b.index;
+      })
+      .map(({ conversation }) => conversation);
+  }, [
+    conversations,
+    searchQuery,
+    activeTab,
+    settingsByConversation,
+    unreadCounts,
+    selectedConversationId,
+    lastActivityByConversation,
+  ]);
+
+  /* ==========================================================
+   * TABS
+   * ========================================================== */
+
+  const unreadIn = (predicate: (id: string) => boolean) =>
+    conversations.filter((conversation) => predicate(conversation.id) && (unreadCounts[conversation.id] ?? 0) > 0)
+      .length;
+
+  const tabs: { id: ChatTab; label: string; badge: number }[] = [
+    { id: "all", label: t("All"), badge: 0 },
+    { id: "unread", label: t("Unread"), badge: unreadIn((id) => !settingsOf(id).archivedAt) },
+    ...folders.map((folder) => ({
+      id: folder.id,
+      label: folder.name,
+      badge: unreadIn((id) => settingsOf(id).folderId === folder.id && !settingsOf(id).archivedAt),
+    })),
+    ...(archivedCount > 0 || activeTab === "archived"
+      ? [{ id: "archived", label: `🗄️ ${t("Archived")}`, badge: 0 }]
+      : []),
+  ];
+
+  const iconButtonClass =
+    "rounded-md p-2 text-base leading-none text-(--text-secondary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary)";
 
   /* ==========================================================
    * RENDER
    * ========================================================== */
 
   return (
-    <section
-      className="
-        flex
-        h-full
-        w-full
-        shrink-0
-        flex-col
-        border-r
-        border-[var(--border)]
-        bg-[var(--background)]
-        md:w-80
-      "
-    >
-      {/* ======================================================
-       * HEADER
-       * ====================================================== */}
+    <section className="flex h-full w-full shrink-0 flex-col border-r border-(--border) bg-(--background) md:w-80">
+      <header className="flex h-(--header-height) shrink-0 items-center justify-between border-b border-(--border) px-4">
+        <h2 className="text-lg font-semibold text-(--text-primary)">{t("Messages")}</h2>
 
-      <header
-        className="
-          flex
-          h-[var(--header-height)]
-          shrink-0
-          items-center
-          justify-between
-          border-b
-          border-[var(--border)]
-          px-4
-        "
-      >
-        <h2 className="text-lg font-semibold text-[var(--text-primary)]">
-          Messages
-        </h2>
+        <div className="flex items-center gap-0.5">
+          {onOpenSearch && (
+            <button
+              type="button"
+              aria-label={t("Search all messages")}
+              title={t("Search all messages")}
+              onClick={onOpenSearch}
+              className={iconButtonClass}
+            >
+              🔍
+            </button>
+          )}
 
-        <button
-          type="button"
-          aria-label="New message"
-          title="New message"
-          className="
-            rounded-md
-            p-2
-            text-lg
-            leading-none
-            text-[var(--text-secondary)]
-            transition-colors
-            hover:bg-[var(--surface-hover)]
-            hover:text-[var(--text-primary)]
-          "
-        >
-          +
-        </button>
+          {onOpenFeed && (
+            <button
+              type="button"
+              aria-label={t("Feed")}
+              title={t("Feed")}
+              onClick={onOpenFeed}
+              className={`${iconButtonClass} md:hidden`}
+            >
+              📰
+            </button>
+          )}
+
+          {onOpenStarred && (
+            <button
+              type="button"
+              aria-label={t("Starred messages")}
+              title={t("Starred messages")}
+              onClick={onOpenStarred}
+              className={iconButtonClass}
+            >
+              ⭐
+            </button>
+          )}
+
+          <button
+            type="button"
+            aria-label={t("New message")}
+            title={t("New message")}
+            onClick={onNewConversation}
+            className={`${iconButtonClass} text-lg`}
+          >
+            +
+          </button>
+        </div>
       </header>
 
-      {/* ======================================================
-       * SEARCH
-       * ====================================================== */}
+      {header}
 
-      <div className="shrink-0 border-b border-[var(--border)] p-4">
-        <label
-          htmlFor="conversation-search"
-          className="sr-only"
-        >
-          Search conversations
+      <div className="shrink-0 px-4 pb-2 pt-3">
+        <label htmlFor="conversation-search" className="sr-only">
+          {t("Search conversations")}
         </label>
 
         <input
@@ -247,188 +421,214 @@ const sortedConversations = [
           type="search"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="Search messages..."
+          placeholder={t("Search chats...")}
           autoComplete="off"
-          className="
-            h-10
-            w-full
-            rounded-lg
-            border
-            border-[var(--border)]
-            bg-[var(--surface)]
-            px-3
-            text-sm
-            text-[var(--text-primary)]
-            outline-none
-            placeholder:text-[var(--text-muted)]
-            focus:border-[var(--primary)]
-            focus:ring-2
-            focus:ring-[var(--primary)]/20
-          "
+          className="h-10 w-full rounded-lg border border-(--border) bg-(--surface) px-3 text-sm text-(--text-primary) outline-none placeholder:text-(--text-muted) focus:border-(--primary) focus:ring-2 focus:ring-(--primary)/20"
         />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
-  {isLoading ? (
-    <div className="px-3 py-8 text-center">
-      <p className="text-sm text-[var(--text-muted)]">
-        Loading conversations...
-      </p>
-    </div>
-  ) : filteredConversations.length === 0 ? (
-          /* --------------------------------------------------
-           * EMPTY SEARCH STATE
-           * -------------------------------------------------- */
+      <div
+        role="tablist"
+        aria-label={t("Chat folders")}
+        className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-(--border) px-3 pb-2"
+      >
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === item.id}
+            onClick={() => setTab(item.id)}
+            className={[
+              "flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+              activeTab === item.id
+                ? "bg-(--primary) text-white"
+                : "bg-(--surface) text-(--text-secondary) hover:bg-(--surface-hover)",
+            ].join(" ")}
+          >
+            <span className="max-w-28 truncate">{item.label}</span>
+            {item.badge > 0 && (
+              <span
+                className={[
+                  "rounded-full px-1.5 text-[10px]",
+                  activeTab === item.id ? "bg-white/25" : "bg-(--primary) text-white",
+                ].join(" ")}
+              >
+                {item.badge}
+              </span>
+            )}
+          </button>
+        ))}
 
+        {onManageFolders && (
+          <button
+            type="button"
+            aria-label={t("Edit folders")}
+            title={t("Edit folders")}
+            onClick={onManageFolders}
+            className="shrink-0 rounded-full px-2 py-1 text-xs text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-primary)"
+          >
+            ✎
+          </button>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {isLoading ? (
+          <div className="px-3 py-8 text-center">
+            <p className="text-sm text-(--text-muted)">{t("Loading conversations...")}</p>
+          </div>
+        ) : visibleConversations.length === 0 ? (
           <div className="px-3 py-8 text-center">
             <div className="text-2xl">⌕</div>
 
-            <p className="mt-2 text-sm font-medium text-[var(--text-primary)]">
-              No conversations found
+            <p className="mt-2 text-sm font-medium text-(--text-primary)">
+              {searchQuery.trim()
+                ? t("No conversations found")
+                : activeTab === "all"
+                  ? t("No conversations yet")
+                  : t("Nothing here")}
             </p>
 
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Try searching with another name.
+            <p className="mt-1 text-xs text-(--text-muted)">
+              {searchQuery.trim()
+                ? t("Try searching with another name.")
+                : activeTab === "all"
+                  ? t("Tap + to message someone.")
+                  : activeTab === "unread"
+                    ? t("You're all caught up.")
+                    : t("Use a chat's ⋯ menu to add it here.")}
             </p>
           </div>
         ) : (
-          /* --------------------------------------------------
-           * CONVERSATION ITEMS
-           * -------------------------------------------------- */
-          
-
           <div className="space-y-1">
-            {sortedConversations.map((conversation) => {
-              
-
+            {visibleConversations.map((conversation) => {
+              const settings = settingsOf(conversation.id);
+              const muted = isMuted(settings);
               const unreadCount = unreadCounts[conversation.id] ?? 0;
               const lastMessagePreview =
-  lastMessagePreviewByConversation[conversation.id] ??
-  conversation.preview;
-
-  const lastMessageTime =
-  lastMessageTimeByConversation[conversation.id] ??
-  conversation.time;
-
-              
-              /* ----------------------------------------------
-               * ACTIVE STATE
-               * ---------------------------------------------- */
-
-              const isSelected =
-                conversation.id === selectedConversationId;
+                lastMessagePreviewByConversation[conversation.id] ?? conversation.preview;
+              const lastMessageTime = lastMessageTimeByConversation[conversation.id] ?? conversation.time;
+              const isSelected = conversation.id === selectedConversationId;
 
               return (
-                <button
+                <div
                   key={conversation.id}
-                  type="button"
-                  onClick={() =>
-                    onSelectConversation(conversation.id)
-                  }
-                  className={[
-                    "flex w-full items-center gap-3 rounded-lg p-2.5 text-left",
-                    "transition-colors duration-150",
-                    isSelected
-                      ? "bg-[var(--surface-active)] shadow-sm"
-                      : "hover:bg-[var(--surface-hover)]",
-                  ].join(" ")}
+                  className="group relative"
+                  onContextMenu={(event) => {
+                    if (!onUpdateSettings) return;
+                    event.preventDefault();
+                    setMenuFor(conversation.id);
+                  }}
                 >
-                  {/* ==========================================
-                   * AVATAR
-                   * ========================================== */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectConversation(conversation.id)}
+                    className={[
+                      "flex w-full items-center gap-3 rounded-lg p-2.5 text-left transition-colors duration-150",
+                      isSelected ? "bg-(--surface-active) shadow-sm" : "hover:bg-(--surface-hover)",
+                    ].join(" ")}
+                  >
+                    <Avatar
+                      src={conversation.otherUser?.avatarUrl ?? undefined}
+                      fallback={conversation.fallback}
+                      size="md"
+                      online={conversation.online}
+                    />
 
-                  <Avatar
-                    fallback={conversation.fallback}
-                    size="md"
-                    online={conversation.online}
-                  />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p
+                          className={[
+                            "flex min-w-0 items-center gap-1 text-sm text-(--text-primary)",
+                            isSelected ? "font-semibold" : "font-medium",
+                          ].join(" ")}
+                        >
+                          <span className="truncate">{conversation.name}</span>
+                          {muted && (
+                            <span aria-label={t("Muted")} title={t("Muted")} className="shrink-0 text-[11px]">
+                              🔕
+                            </span>
+                          )}
+                        </p>
 
-                  {/* ==========================================
-                   * CONVERSATION CONTENT
-                   * ========================================== */}
+                        <span
+                          className={[
+                            "shrink-0 text-[10px]",
+                            unreadCount > 0 && !muted ? "font-medium text-(--primary)" : "text-(--text-muted)",
+                          ].join(" ")}
+                        >
+                          {lastMessageTime}
+                        </span>
+                      </div>
 
-                  <div className="min-w-0 flex-1">
-                    {/* ----------------------------------------
-                     * NAME + TIME
-                     * ---------------------------------------- */}
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <p
+                          className={[
+                            "truncate text-xs",
+                            conversation.typing
+                              ? "font-medium text-(--primary)"
+                              : unreadCount > 0
+                                ? "font-medium text-(--text-primary)"
+                                : "text-(--text-secondary)",
+                          ].join(" ")}
+                        >
+                          {conversation.typing ? t("typing...") : lastMessagePreview}
+                        </p>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <p
-                        className={[
-                          "truncate text-sm",
-                          isSelected
-                            ? "font-semibold text-[var(--text-primary)]"
-                            : "font-medium text-[var(--text-primary)]",
-                        ].join(" ")}
-                      >
-                        {conversation.name}
-                      </p>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {(mentionCounts[conversation.id] ?? 0) > 0 && (
+                            <span
+                              aria-label={t("You were mentioned")}
+                              title={t("You were mentioned")}
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[11px] font-bold text-white"
+                            >
+                              @
+                            </span>
+                          )}
 
-                      {/* --------------------------------------
-                       * TIMESTAMP
-                       * -------------------------------------- */}
-
-                      <span
-                        className={[
-                          "shrink-0 text-[10px]",
-                          conversation.unread &&
-                          conversation.unread > 0
-                            ? "font-medium text-[var(--primary)]"
-                            : "text-[var(--text-muted)]",
-                        ].join(" ")}
-                      >
-                        {lastMessageTime}
-                      </span>
+                          {unreadCount > 0 ? (
+                            <span
+                              className={[
+                                "flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold text-white",
+                                muted ? "bg-(--text-muted)" : "bg-(--primary)",
+                              ].join(" ")}
+                            >
+                              {unreadCount > 99 ? "99+" : unreadCount}
+                            </span>
+                          ) : (
+                            settings.pinnedAt && (
+                              <span aria-label={t("Pinned")} title={t("Pinned")} className="text-[11px]">
+                                📌
+                              </span>
+                            )
+                          )}
+                        </div>
+                      </div>
                     </div>
+                  </button>
 
-                    {/* ----------------------------------------
-                     * PREVIEW + UNREAD
-                     * ---------------------------------------- */}
+                  {onUpdateSettings && (
+                    <button
+                      type="button"
+                      aria-label={t("Chat options")}
+                      title={t("Chat options")}
+                      onClick={() => setMenuFor((current) => (current === conversation.id ? null : conversation.id))}
+                      className="absolute right-1 top-1 hidden rounded-md bg-(--surface) px-1.5 py-0.5 text-xs text-(--text-secondary) shadow-sm hover:text-(--text-primary) focus:block group-hover:block"
+                    >
+                      ⋯
+                    </button>
+                  )}
 
-                    <div className="mt-1 flex items-center justify-between gap-2">
-                      <p
-                        className={[
-                          "truncate text-xs",
-                          conversation.typing
-                            ? "font-medium text-[var(--primary)]"
-                            : conversation.unread &&
-                                conversation.unread > 0
-                              ? "font-medium text-[var(--text-primary)]"
-                              : "text-[var(--text-secondary)]",
-                        ].join(" ")}
-                      >
-                        {conversation.typing
-                        ? "typing..."
-                        : lastMessagePreview}
-                      </p>
-
-                      {/* ======================================
-                       * UNREAD COUNT
-                       * ====================================== */}
-
-              {unreadCount > 0 && (
-  <span
-    className="
-      flex
-      h-5
-      min-w-5
-      shrink-0
-      items-center
-      justify-center
-      rounded-full
-      bg-[var(--primary)]
-      px-1.5
-      text-[10px]
-      font-semibold
-      text-white
-    "
-  >
-    {unreadCount > 99 ? "99+" : unreadCount}
-  </span>
-)}
-                    </div>
-                  </div>
-                </button>
+                  {menuFor === conversation.id && onUpdateSettings && (
+                    <ChatMenu
+                      settings={settings}
+                      folders={folders}
+                      onUpdate={(patch) => onUpdateSettings(conversation.id, patch)}
+                      onClose={() => setMenuFor(null)}
+                    />
+                  )}
+                </div>
               );
             })}
           </div>
