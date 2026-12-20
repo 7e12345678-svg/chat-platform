@@ -142,6 +142,7 @@ export async function deleteAccountData(supabase: SupabaseClient, userId: string
       voice_duration_ms: null,
       sticker: null,
       gif_url: null,
+      location: null,
       mentions: [],
       pinned_at: null,
       pinned_by: null,

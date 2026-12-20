@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { LOCATION_PREVIEW, readLocation, type MessageLocation } from "@/lib/chat/location";
 
 import { readCallInfo, type CallInfo } from "@/lib/calls/call-info";
 import { readStoryRef, type ApiStoryRef, type StoryRef } from "@/lib/chat/story-ref";
@@ -16,7 +17,7 @@ import type { ApiPoll, PollOption } from "./rich";
  * ============================================================ */
 
 export const MESSAGE_SELECT =
-  "id, conversation_id, sender_id, content, image_url, status, created_at, deleted_at, reply_to_id, file_path, file_name, file_size, file_type, voice_duration_ms, forwarded, pinned_at, pinned_by, mentions, sticker, gif_url, has_poll, call_info, story_ref";
+  "id, conversation_id, sender_id, content, image_url, status, created_at, deleted_at, reply_to_id, file_path, file_name, file_size, file_type, voice_duration_ms, forwarded, pinned_at, pinned_by, mentions, sticker, gif_url, has_poll, call_info, story_ref, location";
 
 export const IMAGE_BUCKET = "message-images";
 export const FILE_BUCKET = "message-files";
@@ -48,6 +49,7 @@ export interface MessageRow {
   has_poll?: boolean | null;
   call_info?: unknown;
   story_ref?: unknown;
+  location?: unknown;
 }
 
 export interface ApiMessageFile {
@@ -93,6 +95,8 @@ export interface ApiMessage {
   callInfo?: CallInfo;
   /** Reply / reaction to a story. */
   storyRef?: ApiStoryRef;
+  /** Shared point on the map. */
+  location?: MessageLocation;
   createdAt: string;
   time: string;
   status: "sent" | "delivered" | "read";
@@ -121,6 +125,10 @@ export function describeMessage(row: MessageRow): string {
 
   if (row.gif_url) {
     return "GIF";
+  }
+
+  if (readLocation(row.location)) {
+    return LOCATION_PREVIEW;
   }
 
   if (row.image_url) {
@@ -340,7 +348,8 @@ export async function toApiMessages(
     const deleted = Boolean(row.deleted_at);
     // Stickers, GIFs and polls keep only a preview in `content`.
     const callInfo = deleted ? null : readCallInfo(row.call_info);
-    const isRich = Boolean(row.sticker || row.gif_url || row.has_poll || callInfo);
+    const location = deleted ? null : readLocation(row.location);
+    const isRich = Boolean(row.sticker || row.gif_url || row.has_poll || callInfo || location);
     const replyRow = row.reply_to_id ? byId.get(row.reply_to_id) : undefined;
 
     // Replies only show messages of the same conversation.
@@ -384,6 +393,7 @@ export async function toApiMessages(
       poll: deleted ? null : (polls.get(row.id) ?? null),
       ...(isRich && !deleted && row.content ? { summary: row.content } : {}),
       ...(callInfo ? { callInfo } : {}),
+      ...(location ? { location } : {}),
       ...(storyRefs.has(row.id) ? { storyRef: toApiStoryRef(storyRefs.get(row.id)!, liveStories) } : {}),
       createdAt: row.created_at,
       time: formatMessageTime(row.created_at),

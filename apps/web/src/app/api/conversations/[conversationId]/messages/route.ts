@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { LOCATION_PREVIEW, readLocation, type MessageLocation } from "@/lib/chat/location";
 import { rateLimitResponse } from "@/lib/rate-limit";
 
 import { requireUser } from "@/lib/auth/requireUser";
@@ -275,6 +276,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       // Stickers, GIFs and polls cannot be edited.
       .is("sticker", null)
       .is("gif_url", null)
+      .is("location", null)
       .eq("has_poll", false)
       .is("call_info", null)
       .select("id, conversation_id, sender_id, content, status, created_at, updated_at");
@@ -379,10 +381,11 @@ export async function POST(request: Request, { params }: RouteContext) {
   const voiceDurationMs = body?.voiceDurationMs;
   const sticker = body?.sticker;
   const gifUrl = body?.gifUrl;
+  const locationInput = body?.location;
 
-  /* ---------- sticker / GIF: on their own, no text ---------- */
+  /* ---------- sticker / GIF / location: on their own, no text ---------- */
 
-  let richFields: { content: string; sticker?: string; gif_url?: string } | null = null;
+  let richFields: { content: string; sticker?: string; gif_url?: string; location?: MessageLocation } | null = null;
 
   if (sticker !== undefined && sticker !== null) {
     if (!isAllowedSticker(sticker) || text || imagePath || file || gifUrl) {
@@ -396,6 +399,14 @@ export async function POST(request: Request, { params }: RouteContext) {
     }
 
     richFields = { content: "GIF", gif_url: gifUrl };
+  } else if (locationInput !== undefined && locationInput !== null) {
+    const location = readLocation(locationInput);
+
+    if (!location || text || imagePath || file) {
+      return jsonError("Invalid location", 400);
+    }
+
+    richFields = { content: LOCATION_PREVIEW, location };
   }
 
   if (!text && !imagePath && !file && !richFields) {

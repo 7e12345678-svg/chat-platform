@@ -10,6 +10,7 @@ import { ChatArea } from "@/components/layout/ChatArea";
 import { ConversationList } from "@/components/layout/ConversationList";
 import { RightPanel } from "@/components/layout/RightPanel";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { MobileMenu } from "@/components/layout/MobileMenu";
 import {
   NewConversationDialog,
   type ConversationDialogMode,
@@ -92,6 +93,7 @@ import {
 } from "@/lib/chat/messages";
 import type { PollInput } from "@/lib/chat/rich";
 import { attempt } from "@/lib/attempt";
+import type { MessageLocation } from "@/lib/chat/location";
 import { apiRequest, uploadToSignedUrl } from "@/lib/posts-client";
 import { clearOfflineData, useOnlineStatus } from "@/lib/offline";
 import { registerServiceWorker, syncPushSubscription } from "@/lib/push-client";
@@ -732,6 +734,7 @@ if (undeliveredMessageIds.length > 0) {
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isStatusOpen, setIsStatusOpen] = useState(false);
 
   const [membersByConversation, setMembersByConversation] = useState<
@@ -3089,6 +3092,28 @@ const handleSelectFile = (
     showSentMessage(conversationId, result.data as Message);
   };
 
+  /** Send a point on the map. Resolves to an error message or null. */
+  const sendLocation = async (location: MessageLocation): Promise<string | null> => {
+    const conversationId = selectedConversationId;
+
+    if (!conversationId) {
+      return t("Could not send the location");
+    }
+
+    const result = await requestJson(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+      { method: "POST", body: JSON.stringify({ location }) },
+      "Could not send the location",
+    );
+
+    if (!result.ok) {
+      return result.message;
+    }
+
+    showSentMessage(conversationId, result.data as Message);
+    return null;
+  };
+
   const handleCreatePoll = async (input: PollInput): Promise<string | null> => {
     const conversationId = selectedConversationId;
 
@@ -3589,6 +3614,7 @@ const handleSelectFile = (
       void sendRichMessage({ gifUrl });
     },
     onCreatePoll: handleCreatePoll,
+    onSendLocation: sendLocation,
     onVotePoll: (messageId: string, pollId: string, optionIds: string[]) =>
       updatePoll(messageId, pollId, { optionIds }),
     onClosePoll: (messageId: string, pollId: string) =>
@@ -3618,29 +3644,32 @@ const handleSelectFile = (
     senderProfiles,
   };
 
+  // Desktop sidebar; phones show the same in the menu drawer.
+  const sidebar = (
+    <Sidebar
+      onSetStatus={() => setIsStatusOpen(true)}
+      profile={profile}
+      isOnline={currentUserPresence.status === "online"}
+      onOpenSettings={() => setIsSettingsOpen(true)}
+      onNewGroup={() => setDialogMode("group")}
+      onOpenFriends={() => setFriendsTab(incomingRequestCount ? "requests" : "friends")}
+      onOpenNotifications={openNotifications}
+      friendRequestCount={incomingRequestCount}
+      notificationCount={totalUnread + incomingRequestCount + activityUnread}
+      isAdmin={Boolean(profile?.isAdmin)}
+      activeView={activeView}
+      onOpenMessages={() => setActiveView("messages")}
+      onOpenFeed={() => setActiveView("feed")}
+    />
+  );
+
   /* ==========================================================
    * RENDER
    * ========================================================== */
 
   return (
     <AppShell
-      sidebar={
-        <Sidebar
-          onSetStatus={() => setIsStatusOpen(true)}
-          profile={profile}
-          isOnline={currentUserPresence.status === "online"}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onNewGroup={() => setDialogMode("group")}
-          onOpenFriends={() => setFriendsTab(incomingRequestCount ? "requests" : "friends")}
-          onOpenNotifications={openNotifications}
-          friendRequestCount={incomingRequestCount}
-          notificationCount={totalUnread + incomingRequestCount + activityUnread}
-          isAdmin={Boolean(profile?.isAdmin)}
-          activeView={activeView}
-          onOpenMessages={() => setActiveView("messages")}
-          onOpenFeed={() => setActiveView("feed")}
-        />
-      }
+      sidebar={sidebar}
       rightPanel={
         activeView === "feed" ? undefined : (
         <RightPanel
@@ -3731,6 +3760,7 @@ const handleSelectFile = (
         >
           <ConversationList
             onRefresh={refreshEverything}
+            onOpenMenu={() => setIsMobileMenuOpen(true)}
             header={
               <StoriesBar
                 feed={storyFeed}
@@ -3872,6 +3902,11 @@ const handleSelectFile = (
           </span>
         </div>
       )}
+
+      {/* Phones: settings, logout, friends, status, groups. */}
+      <MobileMenu open={isMobileMenuOpen} onClose={() => setIsMobileMenuOpen(false)}>
+        {sidebar}
+      </MobileMenu>
 
       {/* Phones: Chats / Feed / Reels / Search / Notifications. */}
       <MobileTabBar

@@ -1,4 +1,5 @@
 import { t } from "@/lib/i18n";
+import { LOCATION_PREVIEW, readLocation } from "@/lib/chat/location";
 import type { Message } from "@/components/layout/ChatArea";
 import { readCallInfo } from "@/lib/calls/call-info";
 import { stripFormatting } from "@/lib/chat/format";
@@ -24,6 +25,10 @@ export function describeMessageForPreview(message: Message): string {
 
   if (message.gifUrl) {
     return "GIF";
+  }
+
+  if (message.location) {
+    return t(LOCATION_PREVIEW);
   }
 
   if (message.poll) {
@@ -70,6 +75,7 @@ interface RealtimeMessage {
   has_poll?: boolean | null;
   call_info?: unknown;
   story_ref?: unknown;
+  location?: unknown;
 }
 
 /**
@@ -179,9 +185,9 @@ export function mapRealtimeMessage(
 
     senderId: message.sender_id,
 
-    // Stickers, GIFs and polls keep only a preview in content.
+    // Stickers, GIFs, polls and locations keep only a preview in content.
     text:
-      message.sticker || message.gif_url || message.has_poll || message.call_info
+      message.sticker || message.gif_url || message.has_poll || message.call_info || message.location
         ? ""
         : (message.content ?? ""),
 
@@ -189,7 +195,11 @@ export function mapRealtimeMessage(
 
     gifUrl: message.gif_url ?? null,
 
-    ...((message.sticker || message.gif_url || message.has_poll || message.call_info) &&
+    ...(readLocation(message.location) && !message.deleted_at
+      ? { location: readLocation(message.location)! }
+      : {}),
+
+    ...((message.sticker || message.gif_url || message.has_poll || message.call_info || message.location) &&
     message.content
       ? { summary: message.content }
       : {}),
@@ -220,7 +230,7 @@ export function mapRealtimeMessage(
     // Deleted messages lose their attachments; otherwise leave
     // imageUrl/file undefined so upsertMessage keeps them.
     ...(message.deleted_at
-      ? { text: "", imageUrl: null, file: null, sticker: null, gifUrl: null, poll: null }
+      ? { text: "", imageUrl: null, file: null, sticker: null, gifUrl: null, poll: null, location: undefined }
       : {}),
   };
 }

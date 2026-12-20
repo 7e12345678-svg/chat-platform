@@ -11,6 +11,8 @@ import {
 
 import { Avatar } from "@/components/ui/Avatar";
 import { attempt } from "@/lib/attempt";
+import { LocationCard } from "@/components/chat/LocationCard";
+import type { MessageLocation } from "@/lib/chat/location";
 import { formatFileSize } from "@/lib/chat/attachments";
 import {
   MessageComposer,
@@ -98,6 +100,9 @@ export interface Message {
   /** Preview text for stickers, GIFs and polls. */
   summary?: string;
 
+  /** Shared point on the map. */
+  location?: MessageLocation;
+
   /** Call history ("📞 Voice call · 2m"). */
   callInfo?: CallInfo;
   /** Reply / reaction to a story. */
@@ -177,6 +182,8 @@ export interface ChatAreaProps {
   /* ---------- rich messages ---------- */
   onSendSticker?: (sticker: string) => void;
   onSendGif?: (url: string) => void;
+  /** Send my current location (resolves to an error or null). */
+  onSendLocation?: (location: MessageLocation) => Promise<string | null>;
   /** Groups only. Resolves to an error message or null. */
   onCreatePoll?: (input: PollInput) => Promise<string | null>;
   onVotePoll?: (messageId: string, pollId: string, optionIds: string[]) => Promise<void>;
@@ -475,6 +482,7 @@ export function ChatArea({
   onOpenPost,
   onSendSticker,
   onSendGif,
+  onSendLocation,
   onCreatePoll,
   onVotePoll,
   onClosePoll,
@@ -1987,6 +1995,10 @@ useEffect(() => {
        />
      )}
 
+     {message.location && !message.deleted && (
+       <LocationCard location={message.location} isMine={isMine} />
+     )}
+
      {message.poll && (
        <PollCard
          poll={message.poll}
@@ -2429,7 +2441,7 @@ useEffect(() => {
  * EDIT
  * ======================================================== */}
 
-{isMine && !message.sticker && !message.gifUrl && !message.poll && !message.callInfo && (
+{isMine && !message.sticker && !message.gifUrl && !message.poll && !message.callInfo && !message.location && (
   <button
     type="button"
     onClick={() => {
@@ -2848,6 +2860,7 @@ useEffect(() => {
   mentionCandidates={composerMentionCandidates}
   onSendSticker={onSendSticker}
   onSendGif={onSendGif}
+  onSendLocation={onSendLocation}
   onCreatePoll={isGroup ? onCreatePoll : undefined}
 />
 

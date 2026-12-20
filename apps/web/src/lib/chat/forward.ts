@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readLocation, type MessageLocation } from "@/lib/chat/location";
 
 import { checkConversationMembership } from "./membership";
 import {
@@ -26,6 +27,7 @@ export interface ForwardFields {
   voice_duration_ms: number | null;
   sticker: string | null;
   gif_url: string | null;
+  location: MessageLocation | null;
   forwarded: true;
 }
 
@@ -153,6 +155,7 @@ export async function prepareForward(
       voice_duration_ms: filePath ? original.voice_duration_ms ?? null : null,
       sticker: original.sticker ?? null,
       gif_url: original.gif_url ?? null,
+      location: readLocation(original.location),
       forwarded: true,
     },
   };
