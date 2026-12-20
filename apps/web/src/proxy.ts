@@ -36,15 +36,41 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user && request.nextUrl.pathname === "/") {
+  const protectedPage = request.nextUrl.pathname === "/" || request.nextUrl.pathname.startsWith("/admin");
+
+  if (!user && protectedPage) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/auth/login";
 
     return NextResponse.redirect(loginUrl);
   }
 
+  // Two-factor login on, but the code wasn't entered yet.
+  if (user && protectedPage && user.factors?.some((factor) => factor.status === "verified")) {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const payload = session?.access_token?.split(".")[1];
+    let aal: unknown = null;
+
+    try {
+      aal = payload ? JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))).aal : null;
+    } catch {
+      aal = null;
+    }
+
+    if (aal !== "aal2") {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/auth/login";
+      loginUrl.search = "?mfa=1";
+
+      return NextResponse.redirect(loginUrl);
+    }
+  }
+
   return supabaseResponse;
 }
   export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
+  // Static PWA files don't need a session check.
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|sw.js|manifest.webmanifest|icons/).*)"],
 };

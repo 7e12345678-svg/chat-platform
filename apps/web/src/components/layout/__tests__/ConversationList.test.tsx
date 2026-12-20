@@ -1,0 +1,80 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { ConversationList } from "../ConversationList";
+
+const empty = { mutedUntil: null, archivedAt: null, pinnedAt: null, folderId: null };
+const FOLDER = "33333333-3333-4333-8333-333333333333";
+
+const conversations = [
+  { id: "a", name: "Alice", fallback: "A", updatedAt: "2026-12-20T10:00:00Z" },
+  { id: "b", name: "Bob", fallback: "B", updatedAt: "2026-12-20T09:00:00Z" },
+  { id: "c", name: "Chea", fallback: "C", updatedAt: "2026-12-20T08:00:00Z" },
+  { id: "d", name: "Dara", fallback: "D", updatedAt: "2026-12-20T07:00:00Z" },
+];
+
+function renderList(onUpdateSettings = vi.fn()) {
+  render(
+    <ConversationList
+      conversations={conversations}
+      selectedConversationId=""
+      onSelectConversation={() => undefined}
+      unreadCounts={{ b: 2 }}
+      lastMessagePreviewByConversation={{}}
+      lastMessageTimeByConversation={{}}
+      folders={[{ id: FOLDER, name: "Work", position: 0 }]}
+      settingsByConversation={{
+        a: empty,
+        b: { ...empty, mutedUntil: "2999-01-01T00:00:00Z" },
+        c: { ...empty, pinnedAt: "2026-12-01T00:00:00Z", folderId: FOLDER },
+        d: { ...empty, archivedAt: "2026-12-02T00:00:00Z" },
+      }}
+      onUpdateSettings={onUpdateSettings}
+    />,
+  );
+  return onUpdateSettings;
+}
+
+const names = () =>
+  screen
+    .getAllByRole("button")
+    .map((button) => button.textContent ?? "")
+    .filter((text) => /Alice|Bob|Chea|Dara/.test(text))
+    .map((text) => text.match(/Alice|Bob|Chea|Dara/)![0]);
+
+afterEach(cleanup);
+
+describe("ConversationList organization", () => {
+  it("puts pinned chats first and hides archived ones", () => {
+    renderList();
+    expect(names()).toEqual(["Chea", "Alice", "Bob"]);
+    expect(screen.getByLabelText("Muted")).toBeTruthy();
+  });
+
+  it("filters by tab: unread, folder, archived", () => {
+    renderList();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Unread/ }));
+    expect(names()).toEqual(["Bob"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+    expect(names()).toEqual(["Chea"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Archived/ }));
+    expect(names()).toEqual(["Dara"]);
+  });
+
+  it("changes settings from the chat menu", () => {
+    const onUpdate = renderList();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Chat options" })[1]);
+    const menu = screen.getByRole("menu");
+    fireEvent.click(within(menu).getByText(/Archive/));
+    expect(onUpdate).toHaveBeenCalledWith("a", { archived: true });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Chat options" })[1]);
+    fireEvent.click(within(screen.getByRole("menu")).getByText(/Mute notifications/));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("For 8 hours"));
+    expect(onUpdate).toHaveBeenLastCalledWith("a", { muteMinutes: 480 });
+  });
+});

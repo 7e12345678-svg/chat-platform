@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { rateLimitResponse } from "@/lib/rate-limit";
 import { requireUser } from "@/lib/auth/requireUser";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
@@ -29,6 +30,12 @@ export async function POST(
       },
       { status: 401 },
     );
+  }
+
+  const limited = rateLimitResponse("upload", user.id);
+
+  if (limited) {
+    return limited;
   }
 
   const { conversationId } = await params;

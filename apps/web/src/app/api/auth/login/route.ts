@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { hasVerifiedFactor } from "@/lib/auth/mfa";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 /**
@@ -108,6 +109,19 @@ export async function POST(request: Request) {
       },
       { status: 401 },
     );
+  }
+
+  /**
+   * ----------------------------------------------------------
+   * 6b. Two-factor login: the password was right, now the
+   *     browser must send a code (POST /api/auth/mfa verify).
+   * ----------------------------------------------------------
+   */
+  if (hasVerifiedFactor(data.user)) {
+    return NextResponse.json({
+      success: true,
+      data: { mfaRequired: true },
+    });
   }
 
   /**

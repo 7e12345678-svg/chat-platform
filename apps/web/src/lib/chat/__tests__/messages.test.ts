@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   appendMessage,
+  describeMessageForPreview,
   mapRealtimeMessage,
+  needsHydration,
   upsertMessage,
 } from "../messages";
 
@@ -89,8 +91,16 @@ describe("mapRealtimeMessage", () => {
     expect(result).toEqual({
       id: "message-2",
       sender: "other",
+      senderId: "user-2",
+      deleted: false,
+      forwarded: false,
+      pinnedAt: null,
+      mentions: [],
+      sticker: null,
+      gifUrl: null,
       text: "Hello realtime",
       time: expect.any(String),
+      createdAt: "2026-09-17T08:15:00.000Z",
       status: "sent",
     });
   });
@@ -125,4 +135,139 @@ it("maps the current user's realtime message to me using user id", () => {
   );
 
   expect(result.sender).toBe("me");
+});
+
+describe("upsertMessage keeps loaded fields", () => {
+  it("keeps the signed imageUrl when a realtime update has none", () => {
+    const loaded = {
+      id: "message-3",
+      sender: "me" as const,
+      text: "",
+      time: "10:00 AM",
+      imageUrl: "https://example.com/signed.png",
+      status: "sent" as const,
+    };
+
+    const realtimeUpdate = mapRealtimeMessage({
+      id: "message-3",
+      conversation_id: "conversation-1",
+      sender_id: "user-1",
+      content: null,
+      status: "read",
+      created_at: "2026-09-17T10:00:00.000Z",
+    });
+
+    const [result] = upsertMessage([loaded], realtimeUpdate);
+
+    expect(result.status).toBe("read");
+    expect(result.imageUrl).toBe("https://example.com/signed.png");
+  });
+});
+
+describe("deleted and attachment messages", () => {
+  it("maps a deleted realtime row to an empty deleted message", () => {
+    const result = mapRealtimeMessage({
+      id: "m1",
+      conversation_id: "c1",
+      sender_id: "user-2",
+      content: null,
+      status: "sent",
+      created_at: "2026-12-21T10:00:00Z",
+      deleted_at: "2026-12-21T10:05:00Z",
+    });
+
+    expect(result).toMatchObject({ deleted: true, text: "", imageUrl: null, file: null });
+  });
+
+  it("clears image, file and reply when a loaded message is deleted", () => {
+    const loaded = [
+      {
+        id: "m1",
+        sender: "other" as const,
+        text: "hi",
+        time: "10:00",
+        imageUrl: "https://signed/a.png",
+        file: { name: "a.pdf", size: 1, type: "application/pdf", url: "https://x" },
+        replyTo: { id: "m0", sender: "me" as const, text: "q" },
+      },
+    ];
+
+    const [updated] = upsertMessage(loaded, {
+      id: "m1",
+      sender: "other",
+      text: "",
+      time: "10:00",
+      deleted: true,
+      imageUrl: null,
+      file: null,
+    });
+
+    expect(updated).toMatchObject({ deleted: true, text: "", imageUrl: null, file: null });
+    expect(updated.replyTo).toBeUndefined();
+  });
+
+  it("keeps the signed file URL on a status update", () => {
+    const file = { name: "a.pdf", size: 1, type: "application/pdf", url: "https://x" };
+    const [updated] = upsertMessage(
+      [{ id: "m1", sender: "me" as const, text: "", time: "10:00", file }],
+      { id: "m1", sender: "me", text: "", time: "10:00", status: "read" },
+    );
+
+    expect(updated.file).toEqual(file);
+  });
+
+  it("asks to re-read rows with attachments or replies", () => {
+    const base = {
+      id: "m1",
+      conversation_id: "c1",
+      sender_id: "u",
+      content: "x",
+      status: "sent" as const,
+      created_at: "2026-12-21T10:00:00Z",
+    };
+
+    expect(needsHydration(base)).toBe(false);
+    expect(needsHydration({ ...base, file_path: "u/c1/a.pdf" })).toBe(true);
+    expect(needsHydration({ ...base, reply_to_id: "m0" })).toBe(true);
+    expect(needsHydration({ ...base, image_url: "a.png", deleted_at: "x" })).toBe(false);
+    expect(needsHydration({ ...base, has_poll: true })).toBe(true);
+  });
+
+  it("maps stickers, GIFs and polls with a preview summary", () => {
+    const base = {
+      id: "m1",
+      conversation_id: "c1",
+      sender_id: "u",
+      status: "sent" as const,
+      created_at: "2026-12-21T10:00:00Z",
+    };
+
+    const sticker = mapRealtimeMessage({ ...base, content: "🎉", sticker: "🎉" });
+    expect(sticker).toMatchObject({ text: "", sticker: "🎉", summary: "🎉" });
+
+    const poll = mapRealtimeMessage({ ...base, content: "📊 Lunch?", has_poll: true });
+    expect(poll.text).toBe("");
+    expect(describeMessageForPreview(poll)).toBe("📊 Lunch?");
+
+    expect(describeMessageForPreview({ ...poll, summary: undefined, text: "**hi** there" })).toBe("hi there");
+  });
+
+  it("keeps a loaded poll when a realtime update has none", () => {
+    const poll = {
+      id: "p1",
+      question: "Q",
+      options: [],
+      allowMultiple: false,
+      closed: false,
+      createdBy: null,
+      myVotes: [],
+      totalVoters: 0,
+    };
+    const [updated] = upsertMessage(
+      [{ id: "m1", sender: "me" as const, text: "", time: "10:00", poll }],
+      { id: "m1", sender: "me", text: "", time: "10:00", status: "read" },
+    );
+
+    expect(updated.poll).toEqual(poll);
+  });
 });

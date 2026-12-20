@@ -136,11 +136,11 @@ describe("auth proxy", () => {
     ).toBeNull();
   });
 
-  it("does not match API and Next.js internal routes", async () => {
+  it("does not match API, Next.js internals or static PWA files", async () => {
     const { config } = await import("./proxy");
 
     expect(config.matcher).toEqual([
-      "/((?!api|_next/static|_next/image|favicon.ico).*)",
+      "/((?!api|_next/static|_next/image|favicon.ico|sw.js|manifest.webmanifest|icons/).*)",
     ]);
   });
 });

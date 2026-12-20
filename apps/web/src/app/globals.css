@@ -13,9 +13,9 @@
   --background: #0b0f14;
   --foreground: #f5f7fa;
 
-  /* Brand */
+  /* Brand (--primary can be changed by the accent setting) */
   --primary: #5865f2;
-  --primary-hover: #4752c4;
+  --primary-hover: color-mix(in srgb, var(--primary) 82%, black);
   --primary-foreground: #ffffff;
 
   /* Secondary */
@@ -106,6 +106,40 @@
   --transition-slow: 300ms ease;
 }
 
+/* ============================================================
+   LIGHT THEME (Settings → Appearance)
+   ============================================================ */
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --background: #f3f5f8;
+  --foreground: #111827;
+
+  --secondary: #e8ecf1;
+  --secondary-hover: #dde3ea;
+  --secondary-foreground: #111827;
+
+  --surface: #ffffff;
+  --surface-hover: #eef1f5;
+  --surface-active: #e4e9ef;
+
+  --border: #d8dee6;
+  --border-subtle: #e6eaef;
+
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+  --shadow-md: 0 4px 12px rgb(15 23 42 / 0.08);
+  --shadow-lg: 0 10px 30px rgb(15 23 42 / 0.12);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 
 /* ============================================================
    BASE
@@ -163,4 +197,19 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
+}
+/* Jump to a message (search result / starred): flash it. */
+@keyframes message-flash {
+  0%,
+  60% {
+    background-color: color-mix(in srgb, var(--primary) 25%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.message-flash {
+  border-radius: 0.75rem;
+  animation: message-flash 1.6s ease-out;
 }

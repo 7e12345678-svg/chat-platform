@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import {
+  afterAll,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -13,6 +15,25 @@ vi.mock("@/lib/auth/requireUser", () => ({
   requireUser: mockRequireUser,
 }));
 
+/*
+ * Membership is unit-tested in lib/chat/__tests__/membership.test.ts.
+ * These database tests use a fake "test-user-id", so membership
+ * is allowed by default and denied explicitly where tested.
+ */
+const mockCheckMembership = vi.hoisted(() =>
+  vi.fn(async () => ({ ok: true as const })),
+);
+
+vi.mock("@/lib/chat/membership", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/chat/membership")>();
+
+  return {
+    ...actual,
+    checkConversationMembership: mockCheckMembership,
+  };
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
 
@@ -22,6 +43,48 @@ beforeEach(() => {
   });
 });
 import { GET, PATCH, POST } from "./route";
+
+/*
+ * Every DB test that needs an existing conversation uses this throwaway
+ * one, so test runs never write into real users' chats. It is created
+ * before the tests and deleted (with its messages) afterwards.
+ */
+const TEST_CONVERSATION_ID = `tdd-shared-${Date.now()}`;
+
+function createAdminClient() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SECRET_KEY!,
+  );
+}
+
+beforeAll(async () => {
+  const { error } = await createAdminClient()
+    .from("conversations")
+    .insert({
+      id: TEST_CONVERSATION_ID,
+      name: "TDD Shared Conversation",
+      fallback: "T",
+      online: false,
+    });
+
+  if (error) throw new Error(error.message);
+});
+
+afterAll(async () => {
+  const supabase = createAdminClient();
+
+  await supabase
+    .from("messages")
+    .delete()
+    .eq("conversation_id", TEST_CONVERSATION_ID);
+
+  await supabase
+    .from("conversations")
+    .delete()
+    .eq("id", TEST_CONVERSATION_ID);
+});
+
 describe("POST /api/conversations/[conversationId]/messages", () => {
 
   it("POST returns 401 when user is not authenticated", async () => {
@@ -29,7 +92,7 @@ describe("POST /api/conversations/[conversationId]/messages", () => {
 
   const response = await POST(
     new Request(
-      "http://localhost:3000/api/conversations/sopheak/messages",
+      `http://localhost:3000/api/conversations/${TEST_CONVERSATION_ID}/messages`,
       {
         method: "POST",
         headers: {
@@ -42,7 +105,7 @@ describe("POST /api/conversations/[conversationId]/messages", () => {
     ),
     {
       params: Promise.resolve({
-        conversationId: "sopheak",
+        conversationId: TEST_CONVERSATION_ID,
       }),
     },
   );
@@ -134,7 +197,7 @@ describe("POST /api/conversations/[conversationId]/messages", () => {
 
   it("saves a new message into Supabase", async () => {
     const testContent = `TDD message ${Date.now()}`;
-    const conversationId = "sopheak";
+    const conversationId = TEST_CONVERSATION_ID;
 
     const request = new Request(
       `http://localhost:3000/api/conversations/${conversationId}/messages`,
@@ -215,7 +278,7 @@ describe("POST /api/conversations/[conversationId]/messages", () => {
 
 describe("GET /api/conversations/[conversationId]/messages", () => {
   it("reads messages from Supabase", async () => {
-    const conversationId = "sopheak";
+    const conversationId = TEST_CONVERSATION_ID;
     const testContent = `GET TDD message ${Date.now()}`;
 
     const supabase = createClient(
@@ -307,7 +370,7 @@ describe("GET /api/conversations/[conversationId]/messages", () => {
     new Request("http://localhost:3000"),
     {
       params: Promise.resolve({
-        conversationId: "sopheak",
+        conversationId: TEST_CONVERSATION_ID,
       }),
     },
   );
@@ -335,7 +398,7 @@ describe(
   "PATCH /api/conversations/[conversationId]/messages",
   () => {
     it("marks a message as read", async () => {
-      const conversationId = "sopheak";
+      const conversationId = TEST_CONVERSATION_ID;
       const testContent = `READ TDD message ${Date.now()}`;
 
       // --------------------------------------------------------
@@ -585,7 +648,7 @@ describe(
 });
 
   it("marks a message as delivered", async () => {
-  const conversationId = "sopheak";
+  const conversationId = TEST_CONVERSATION_ID;
   const testContent = `DELIVERED TDD message ${Date.now()}`;
 
   const supabase = createClient(
@@ -802,4 +865,76 @@ describe(
       .delete()
       .eq("id", conversationId);
   }
+});
+
+describe("conversation membership", () => {
+  it("GET returns 403 when the user is not a member", async () => {
+    mockCheckMembership.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      message: "You are not a member of this conversation",
+    } as never);
+
+    const response = await GET(
+      new Request(
+        `http://localhost:3000/api/conversations/${TEST_CONVERSATION_ID}/messages`,
+      ),
+      {
+        params: Promise.resolve({
+          conversationId: TEST_CONVERSATION_ID,
+        }),
+      },
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it("POST returns 403 when the user is not a member", async () => {
+    mockCheckMembership.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      message: "You are not a member of this conversation",
+    } as never);
+
+    const response = await POST(
+      new Request(
+        `http://localhost:3000/api/conversations/${TEST_CONVERSATION_ID}/messages`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "Not allowed" }),
+        },
+      ),
+      {
+        params: Promise.resolve({
+          conversationId: TEST_CONVERSATION_ID,
+        }),
+      },
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it("POST rejects an image path outside the sender's folder", async () => {
+    const response = await POST(
+      new Request(
+        `http://localhost:3000/api/conversations/${TEST_CONVERSATION_ID}/messages`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            imagePath: "another-user/sopheak/photo.png",
+          }),
+        },
+      ),
+      {
+        params: Promise.resolve({
+          conversationId: TEST_CONVERSATION_ID,
+        }),
+      },
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).message).toBe("Invalid image path");
+  });
 });

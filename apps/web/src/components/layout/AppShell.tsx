@@ -41,7 +41,7 @@ export function AppShell({
   rightPanel,
 }: AppShellProps) {
   return (
-    <div className="flex h-screen min-h-0 overflow-hidden bg-[var(--background)] text-[var(--text-primary)]">
+    <div className="flex h-screen supports-[height:100dvh]:h-dvh min-h-0 overflow-hidden bg-[var(--background)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[var(--text-primary)]">
 
       {/* ======================================================
          SIDEBAR

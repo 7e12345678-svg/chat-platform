@@ -2,16 +2,31 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
-import { MessageComposer } from "@/components/layout/MessageComposer";
+import { formatFileSize } from "@/lib/chat/attachments";
 import {
-  subscribeToMessages,
-  subscribeToReactions,
-} from "@/lib/chat/realtime";
+  MessageComposer,
+  type MentionCandidate,
+} from "@/components/layout/MessageComposer";
+import { AudioPlayer } from "@/components/chat/AudioPlayer";
+import { splitMentions } from "@/lib/chat/mentions";
+import { parseFormatting, type FormatNode } from "@/lib/chat/format";
+import { findFirstUrl } from "@/lib/chat/format";
+import { describeMessageForPreview } from "@/lib/chat/messages";
+import type { ApiPoll, PollInput } from "@/lib/chat/rich";
+import { describeCall, type CallInfo } from "@/lib/calls/call-info";
+import { describeStoryRef, type ApiStoryRef } from "@/lib/chat/story-ref";
+import { STORY_BACKGROUND_CLASSES } from "@/components/stories/storyStyles";
+import type { StoryBackground } from "@/lib/stories";
+import { LinkPreviewCard } from "@/components/chat/LinkPreviewCard";
+import { PollCard } from "@/components/chat/PollCard";
+import { subscribeToReactions } from "@/lib/chat/realtime";
+import { t, tn } from "@/lib/i18n";
 
 /* ============================================================
    TYPES
@@ -23,16 +38,65 @@ import {
 export interface MessageReply {
   id: string;
   sender: "me" | "other";
+  senderId?: string;
   text: string;
+}
+
+export interface MessageFile {
+  name: string;
+  size: number;
+  type: string;
+  /** Signed download URL (null if it could not be created). */
+  url: string | null;
+  /** Set for recorded voice messages. */
+  voiceDurationMs?: number | null;
 }
 
 export interface Message {
   id: string;
   sender: "me" | "other";
+
+  /** Sender's user id (used to show names in groups). */
+  senderId?: string;
   text: string;
   time: string;
 
+  /** ISO timestamp, used to sort conversations by activity. */
+  createdAt?: string;
+
   imageUrl?: string | null;
+
+  /** Document / audio / video attachment. */
+  file?: MessageFile | null;
+
+  /** Deleted for everyone: shown as "message deleted". */
+  deleted?: boolean;
+
+  /** Copied from another conversation ("Forwarded"). */
+  forwarded?: boolean;
+
+  /** ISO time it was pinned, or null/undefined. */
+  pinnedAt?: string | null;
+
+  /** User ids @mentioned in the text. */
+  mentions?: string[];
+
+  /** Big emoji sticker, shown without a bubble. */
+  sticker?: string | null;
+
+  /** Tenor GIF URL. */
+  gifUrl?: string | null;
+
+  /** Poll (group chats). undefined = not loaded yet. */
+  poll?: ApiPoll | null;
+
+  /** Preview text for stickers, GIFs and polls. */
+  summary?: string;
+
+  /** Call history ("📞 Voice call · 2m"). */
+  callInfo?: CallInfo;
+  /** Reply / reaction to a story. */
+  storyRef?: ApiStoryRef;
 
   status?: "sent" | "delivered" | "read";
 
@@ -62,23 +126,82 @@ interface MessageReaction {
 
 
 /**
- * តំណាងឱ្យព័ត៌មានការសន្ទនា។
- */
-interface Conversation {
-  id: string;
-  name: string;
-  fallback: string;
-  online: boolean;
-  messages: Message[];
-}
-
-
-/**
  * Props ដែលទទួលបានពីទំព័រមេ។
  */
 export interface ChatAreaProps {
   conversationId: string;
+  /** ឈ្មោះការសន្ទនាដែលបានជ្រើស (ពី API)។ */
+  conversationName?: string;
+  /** អក្សរសម្រាប់ avatar។ */
+  conversationFallback?: string;
+  /** រូប avatar (ការសន្ទនា 1:1៖ រូបរបស់ម្នាក់ទៀត)។ */
+  conversationAvatarUrl?: string | null;
+  /**
+   * អត្ថបទស្ថានភាពនៅក្រោមឈ្មោះ (ឧ. "កំពុងអនឡាញ",
+   * "3 សមាជិក · 1 អនឡាញ")។ បើគ្មាន ប្រើ presence។
+   */
+  statusText?: string;
+  /** ការសន្ទនាជាក្រុម៖ បង្ហាញឈ្មោះអ្នកផ្ញើលើសារ។ */
+  isGroup?: boolean;
+  /** ចាប់ផ្តើមការហៅ (1:1 ប៉ុណ្ណោះ)។ បើគ្មាន លាក់ប៊ូតុង។ */
+  onStartCall?: (video: boolean) => void;
+  /** ឈ្មោះ/រូបអ្នកផ្ញើ តាម user id (សម្រាប់ក្រុម)។ */
+  senderProfiles?: Record<
+    string,
+    { displayName: string; avatarUrl: string | null }
+  >;
   messages: Message[];
+
+  /* ---------- voice, pins, forward, mentions, media ---------- */
+  currentUserId?: string;
+  currentUsername?: string;
+  /** Members who can be @mentioned (may include me; filtered). */
+  mentionCandidates?: MentionCandidate[];
+  onSendVoice?: (file: File, durationMs: number, replyTo?: MessageReply) => void;
+  onPinMessage?: (messageId: string, pinned: boolean) => void;
+  onForwardMessage?: (message: Message) => void;
+  /** Open the full-screen photo viewer at this message. */
+  onOpenImage?: (messageId: string) => void;
+  /** Groups: who has read up to my latest message. */
+  seenBy?: { messageId: string; names: string[]; total: number } | null;
+  onError?: (message: string) => void;
+
+  /* ---------- rich messages ---------- */
+  onSendSticker?: (sticker: string) => void;
+  onSendGif?: (url: string) => void;
+  /** Groups only. Resolves to an error message or null. */
+  onCreatePoll?: (input: PollInput) => Promise<string | null>;
+  onVotePoll?: (messageId: string, pollId: string, optionIds: string[]) => Promise<void>;
+  onClosePoll?: (messageId: string, pollId: string) => Promise<void>;
+  /** I own this group (may close any poll). */
+  isGroupOwner?: boolean;
+
+  /* ---------- group calls ---------- */
+  /** Start (or join the running) group call. */
+  onStartGroupCall?: (video: boolean) => void;
+  /** Join the group call of a call message. */
+  onJoinGroupCall?: (callId: string, video: boolean) => void;
+  /** The group call I'm in right now (hides its Join button). */
+  activeGroupCallId?: string | null;
+
+  /* ---------- history ---------- */
+  /** Older messages can be loaded (scroll to the top). */
+  hasOlderMessages?: boolean;
+  isLoadingOlder?: boolean;
+  onLoadOlder?: () => void;
+  /** Pinned messages from the server, including ones not loaded yet. */
+  serverPinnedMessages?: Message[];
+  /** Load history until this message is present. Resolves true if found. */
+  onJumpToMessage?: (messageId: string) => Promise<boolean>;
+  /** Scroll to this message once (search result / starred). */
+  focusMessageId?: string | null;
+  onFocusHandled?: () => void;
+
+  /* ---------- starred + reports ---------- */
+  starredMessageIds?: Set<string>;
+  onStarMessage?: (messageId: string, starred: boolean) => void;
+  onReportMessage?: (message: Message) => void;
+
   isTyping?: boolean;
   onBack?: () => void;
   // ============================================================
@@ -117,197 +240,182 @@ onSelectFile?: (file: File) => void;
 
 
 /* ============================================================
-   ទិន្នន័យការសន្ទនាគំរូ
+   REACTIONS API
    ============================================================ */
 
 /**
- * ទិន្នន័យការសន្ទនាបណ្តោះអាសន្ន។
+ * ទាញយកប្រតិកម្មទាំងអស់នៃការសន្ទនាមួយ ក្នុង request តែមួយ។
  *
- * សំខាន់៖
- * នេះគឺជាទិន្នន័យគំរូសម្រាប់ UI ប៉ុណ្ណោះ។
- *
- * ពេលក្រោយ៖
- *
- * API
- *  ↓
- * PostgreSQL
- *  ↓
- * សេវាកម្មការសន្ទនា
- *  ↓
- * ChatArea
+ * មិនហៅ setState ទេ៖ អ្នកហៅជាអ្នកសម្រេចថាតើលទ្ធផល
+ * នៅតែត្រូវការឬអត់ (ការពារ race ពេលប្តូរការសន្ទនា)។
  */
-const conversations: Record<string, Conversation> = {
-  /* ==========================================================
-     SOPHEAK
-     ========================================================== */
-
-  sopheak: {
-    id: "sopheak",
-    name: "Sopheak",
-    fallback: "S",
-    online: true,
-
-    messages: [
+async function fetchConversationReactions(
+  conversationId: string,
+): Promise<Record<string, MessageReaction[]> | null> {
+  try {
+    const response = await fetch(
+      `/api/conversations/${encodeURIComponent(
+        conversationId,
+      )}/reactions`,
       {
-        id: "sopheak-1",
-        sender: "other",
-        text: "សួស្តី! អ្នកសុខសប្បាយជាទេ?",
-        time: "10:24 AM",
+        method: "GET",
+        cache: "no-store",
       },
-      {
-        id: "sopheak-2",
-        sender: "me",
-        text: "ខ្ញុំសុខសប្បាយទេ! អរគុណដែលបានសួរ។",
-        time: "10:25 AM",
-      },
-      {
-        id: "sopheak-3",
-        sender: "other",
-        text: "តើអ្នកកំពុងធ្វើការលើគម្រោងថ្មីមែនទេ?",
-        time: "10:26 AM",
-      },
-      {
-        id: "sopheak-4",
-        sender: "me",
-        text: "បាទ/ចាស ខ្ញុំកំពុងបង្កើតវេទិកាជជែកឥឡូវនេះ។",
-        time: "10:27 AM",
-      },
-      {
-        id: "sopheak-5",
-        sender: "other",
-        text: "ល្អណាស់! វាមើលទៅគួរឱ្យចាប់អារម្មណ៍។",
-        time: "10:28 AM",
-      },
-    ],
-  },
+    );
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const result = await response.json();
+
+    if (!result.success) {
+      return null;
+    }
+
+    return result.data && typeof result.data === "object"
+      ? result.data
+      : {};
+  } catch (error) {
+    console.error(
+      "Failed to load conversation reactions:",
+      error,
+    );
+
+    return null;
+  }
+}
 
 
-  /* ==========================================================
-     DARA
-     ========================================================== */
+/** Short text for a reply preview (attachments have no text). */
+// Tallest message menu (9 items) and the smallest it may shrink
+// to before scrolling; gap between the ⋯ button and the menu.
+const MESSAGE_MENU_HEIGHT = 340;
+const MIN_MENU_HEIGHT = 160;
+const MENU_GAP = 44;
 
-  dara: {
-    id: "dara",
-    name: "Dara",
-    fallback: "D",
-    online: true,
+function describeForReply(message: Message): string {
+  return describeMessageForPreview(message);
+}
 
-    messages: [
-      {
-        id: "dara-1",
-        sender: "other",
-        text: "សួស្តី! ថ្ងៃស្អែកអ្នកទំនេរទេ?",
-        time: "9:40 AM",
-      },
-      {
-        id: "dara-2",
-        sender: "me",
-        text: "បាទ/ចាស ខ្ញុំគិតថាខ្ញុំទំនេរ។",
-        time: "9:42 AM",
-      },
-      {
-        id: "dara-3",
-        sender: "other",
-        text: "ល្អណាស់។ ជួបគ្នាថ្ងៃស្អែក!",
-        time: "9:43 AM",
-      },
-    ],
-  },
+/** Message text with @mentions highlighted (known members only). */
+function MessageText({
+  text,
+  isMine,
+  knownUsernames,
+  myUsername,
+}: {
+  text: string;
+  isMine: boolean;
+  knownUsernames: Set<string>;
+  myUsername?: string;
+}) {
+  const renderText = (value: string, keyPrefix: string) => {
+    const parts = knownUsernames.size > 0 ? splitMentions(value) : [{ text: value }];
 
+    return parts.map((part, index) =>
+      part.username && knownUsernames.has(part.username) ? (
+        <span
+          key={`${keyPrefix}-${index}`}
+          className={[
+            "rounded px-0.5 font-semibold",
+            part.username === myUsername?.toLowerCase()
+              ? isMine
+                ? "bg-white/25"
+                : "bg-(--primary)/20 text-(--primary)"
+              : isMine
+                ? "underline decoration-white/50"
+                : "text-(--primary)",
+          ].join(" ")}
+        >
+          {part.text}
+        </span>
+      ) : (
+        <span key={`${keyPrefix}-${index}`}>{part.text}</span>
+      ),
+    );
+  };
 
-  /* ==========================================================
-     VANNA
-     ========================================================== */
+  const renderNodes = (nodes: FormatNode[], keyPrefix: string): React.ReactNode[] =>
+    nodes.map((node, index) => {
+      const key = `${keyPrefix}.${index}`;
 
-  vanna: {
-    id: "vanna",
-    name: "Vanna",
-    fallback: "V",
-    online: false,
+      switch (node.type) {
+        case "text":
+          return renderText(node.text, key);
+        case "bold":
+          return <strong key={key}>{renderNodes(node.children, key)}</strong>;
+        case "italic":
+          return <em key={key}>{renderNodes(node.children, key)}</em>;
+        case "strike":
+          return <s key={key}>{renderNodes(node.children, key)}</s>;
+        case "code":
+          return (
+            <code
+              key={key}
+              className={[
+                "rounded px-1 py-0.5 font-mono text-[0.85em]",
+                isMine ? "bg-black/20" : "bg-(--background)",
+              ].join(" ")}
+            >
+              {node.text}
+            </code>
+          );
+        case "codeblock":
+          return (
+            <code
+              key={key}
+              className={[
+                "my-1 block overflow-x-auto whitespace-pre rounded-lg p-2 font-mono text-xs",
+                isMine ? "bg-black/20" : "bg-(--background)",
+              ].join(" ")}
+            >
+              {node.text}
+            </code>
+          );
+        case "link":
+          return (
+            <a
+              key={key}
+              href={node.href}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="break-all underline underline-offset-2"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {node.text}
+            </a>
+          );
+      }
+    });
 
-    messages: [
-      {
-        id: "vanna-1",
-        sender: "other",
-        text: "អរគុណសម្រាប់ជំនួយរបស់អ្នក។",
-        time: "8:20 AM",
-      },
-      {
-        id: "vanna-2",
-        sender: "me",
-        text: "មិនអីទេ!",
-        time: "8:22 AM",
-      },
-    ],
-  },
+  return (
+    <p className="whitespace-pre-wrap break-words text-sm leading-5">
+      {renderNodes(parseFormatting(text), "n")}
+    </p>
+  );
+}
 
+/** Case-insensitive search over the text of visible messages. */
+export function findMessageMatches(
+  messages: Message[],
+  query: string,
+): string[] {
+  const needle = query.trim().toLocaleLowerCase();
 
-  /* ==========================================================
-     DEVELOPMENT TEAM
-     ========================================================== */
+  if (!needle) {
+    return [];
+  }
 
-  "development-team": {
-    id: "development-team",
-    name: "ក្រុមអភិវឌ្ឍន៍",
-    fallback: "D",
-    online: true,
-
-    messages: [
-      {
-        id: "team-1",
-        sender: "other",
-        text: "មុខងារថ្មីរួចរាល់ហើយ។",
-        time: "8:00 AM",
-      },
-      {
-        id: "team-2",
-        sender: "me",
-        text: "ល្អណាស់! ខ្ញុំនឹងពិនិត្យវានៅថ្ងៃនេះ។",
-        time: "8:05 AM",
-      },
-      {
-        id: "team-3",
-        sender: "other",
-        text: "សូមប្រាប់យើងប្រសិនបើអ្នករកឃើញបញ្ហាណាមួយ។",
-        time: "8:06 AM",
-      },
-    ],
-  },
-
-
-  /* ==========================================================
-     FAMILY
-     ========================================================== */
-
-  family: {
-    id: "family",
-    name: "គ្រួសារ",
-    fallback: "F",
-    online: false,
-
-    messages: [
-      {
-        id: "family-1",
-        sender: "other",
-        text: "អាហារពេលល្ងាចនៅម៉ោង 7:00 យប់។",
-        time: "7:10 AM",
-      },
-      {
-        id: "family-2",
-        sender: "me",
-        text: "បាន ខ្ញុំនឹងទៅទីនោះ។",
-        time: "7:12 AM",
-      },
-      {
-        id: "family-3",
-        sender: "other",
-        text: "ជួបគ្នាយប់នេះ!",
-        time: "7:13 AM",
-      },
-    ],
-  },
-};
-
+  return messages
+    .filter(
+      (message) =>
+        !message.deleted &&
+        (message.text.toLocaleLowerCase().includes(needle) ||
+          message.file?.name.toLocaleLowerCase().includes(needle)),
+    )
+    .map((message) => message.id);
+}
 
 /* ============================================================
    COMPONENT
@@ -320,6 +428,13 @@ const conversations: Record<string, Conversation> = {
  */
 export function ChatArea({
   conversationId,
+  conversationName,
+  conversationFallback,
+  conversationAvatarUrl,
+  statusText,
+  isGroup = false,
+  senderProfiles,
+  onStartCall,
   messages,
   isTyping = false,
   onBack,
@@ -329,7 +444,64 @@ export function ChatArea({
   onTypingChange,
   onSelectFile,
   presence,
+  currentUserId,
+  currentUsername,
+  mentionCandidates = [],
+  onSendVoice,
+  onPinMessage,
+  onForwardMessage,
+  focusMessageId,
+  onFocusHandled,
+  starredMessageIds,
+  onStarMessage,
+  onReportMessage,
+  onOpenImage,
+  onSendSticker,
+  onSendGif,
+  onCreatePoll,
+  onVotePoll,
+  onClosePoll,
+  isGroupOwner = false,
+  onStartGroupCall,
+  onJoinGroupCall,
+  activeGroupCallId = null,
+  seenBy = null,
+  onError,
+  hasOlderMessages = false,
+  isLoadingOlder = false,
+  onLoadOlder,
+  serverPinnedMessages = [],
+  onJumpToMessage,
 }: ChatAreaProps) {
+  /* ----------------------------------------------------------
+   * PINNED MESSAGES (newest pin first; click cycles through)
+   * ---------------------------------------------------------- */
+
+  // Loaded messages are the freshest copy; the server list adds
+  // pins that are older than the loaded history.
+  const loadedIds = new Set(messages.map((message) => message.id));
+
+  const pinnedMessages = [
+    ...messages.filter((message) => message.pinnedAt && !message.deleted),
+    ...serverPinnedMessages.filter(
+      (message) => !loadedIds.has(message.id) && message.pinnedAt && !message.deleted,
+    ),
+  ].sort((a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""));
+
+  const [pinIndex, setPinIndex] = useState(0);
+  const safePinIndex = pinnedMessages.length
+    ? Math.min(pinIndex, pinnedMessages.length - 1)
+    : 0;
+  const currentPin = pinnedMessages[safePinIndex];
+
+  const knownUsernames = new Set(
+    mentionCandidates.map((candidate) => candidate.username.toLowerCase()),
+  );
+
+  const composerMentionCandidates = mentionCandidates.filter(
+    (candidate) => candidate.id !== currentUserId,
+  );
+
 
   const [selectedImageUrl, setSelectedImageUrl,] 
         = useState<string | null>(null);
@@ -448,7 +620,157 @@ const [editingText, setEditingText] =
   null,
 );
 
+/* ==========================================================
+ * Message menu placement: open below the message when there
+ * is not enough room above it, and never taller than the
+ * visible message list.
+ * ========================================================== */
+
+const [menuLayout, setMenuLayout] = useState<{
+  placement: "up" | "down";
+  maxHeight: number;
+}>({ placement: "up", maxHeight: MESSAGE_MENU_HEIGHT });
+
+const toggleMessageMenu = (messageId: string, button: HTMLElement) => {
+  setReactionMessageId(null);
+
+  if (activeMessageId === messageId) {
+    setActiveMessageId(null);
+    return;
+  }
+
+  const list = button.closest("[data-message-list]") ?? document.body;
+  const bounds = list.getBoundingClientRect();
+  const anchor = button.getBoundingClientRect();
+  const spaceAbove = anchor.top - bounds.top - MENU_GAP;
+  const spaceBelow = bounds.bottom - anchor.bottom - MENU_GAP;
+  const placement =
+    spaceAbove >= MESSAGE_MENU_HEIGHT || spaceAbove >= spaceBelow ? "up" : "down";
+  const room = placement === "up" ? spaceAbove : spaceBelow;
+
+  setMenuLayout({
+    placement,
+    maxHeight: Math.max(MIN_MENU_HEIGHT, Math.min(MESSAGE_MENU_HEIGHT, room)),
+  });
+  setActiveMessageId(messageId);
+};
+
+// Close the menu on a click outside it or on Escape.
+useEffect(() => {
+  if (!activeMessageId && !reactionMessageId) {
+    return;
+  }
+
+  const close = () => {
+    setActiveMessageId(null);
+    setReactionMessageId(null);
+  };
+  const handlePointerDown = (event: PointerEvent) => {
+    const target = event.target as Element | null;
+
+    if (!target?.closest?.("[data-message-actions]")) {
+      close();
+    }
+  };
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      close();
+    }
+  };
+
+  document.addEventListener("pointerdown", handlePointerDown);
+  window.addEventListener("keydown", handleKeyDown);
+  window.addEventListener("resize", close);
+
+  return () => {
+    document.removeEventListener("pointerdown", handlePointerDown);
+    window.removeEventListener("keydown", handleKeyDown);
+    window.removeEventListener("resize", close);
+  };
+}, [activeMessageId, reactionMessageId]);
+
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+
+  /* ----------------------------------------------------------
+   * SEARCH IN CONVERSATION
+   * Matches are in time order; the newest match is shown first
+   * (matchFromEnd = 0) and "older" walks back in time.
+   * ---------------------------------------------------------- */
+
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [matchFromEnd, setMatchFromEnd] = useState(0);
+
+  const searchMatches = isSearchOpen
+    ? findMessageMatches(messages, searchQuery)
+    : [];
+
+  const activeMatchId =
+    searchMatches.length > 0
+      ? searchMatches[
+          searchMatches.length -
+            1 -
+            Math.min(matchFromEnd, searchMatches.length - 1)
+        ]
+      : null;
+
+  const scrollToMessage = (messageId: string) => {
+    document
+      .getElementById(`message-${messageId}`)
+      ?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  };
+
+  /** Scroll to a message, loading older history first if needed. */
+  const goToMessage = async (messageId: string) => {
+    if (document.getElementById(`message-${messageId}`)) {
+      scrollToMessage(messageId);
+      return;
+    }
+
+    if (onJumpToMessage && (await onJumpToMessage(messageId))) {
+      requestAnimationFrame(() => scrollToMessage(messageId));
+      return;
+    }
+
+    onError?.(t("That message is no longer available."));
+  };
+
+  useEffect(() => {
+    if (activeMatchId) {
+      scrollToMessage(activeMatchId);
+    }
+  }, [activeMatchId]);
+
+  // Jump requested from outside (global search, starred list):
+  // wait until this chat's first messages are in, then go.
+  const hasMessages = messages.length > 0;
+
+  useEffect(() => {
+    if (!focusMessageId || !hasMessages) {
+      return;
+    }
+
+    const target = focusMessageId;
+    onFocusHandled?.();
+
+    void (async () => {
+      await goToMessage(target);
+
+      // Briefly highlight the message.
+      requestAnimationFrame(() => {
+        const element = document.getElementById(`message-${target}`);
+        element?.classList.add("message-flash");
+        window.setTimeout(() => element?.classList.remove("message-flash"), 1600);
+      });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusMessageId, hasMessages]);
+
+  const closeSearch = () => {
+    setIsSearchOpen(false);
+    setSearchQuery("");
+    setMatchFromEnd(0);
+  };
 
   /* ==========================================================
  * ស្ថានភាពរមូរ
@@ -464,26 +786,6 @@ const [newMessageCount, setNewMessageCount] = useState(0);
 const [reactions, setReactions] = useState<
   Record<string, MessageReaction[]>
 >({});
-
-  /* ==========================================================
-   * ស្ថានភាពសារក្នុងមូលដ្ឋាន
-   *
-   * រក្សាសារដែលទើបផ្ញើឱ្យមើលឃើញភ្លាមៗ ខណៈពេល
-   * backend/ស្រទាប់ពេលវេលាពិតកំពុងត្រូវបានអភិវឌ្ឍ។
-   * ========================================================== */
-
-  const [localMessages, setLocalMessages] = useState<Message[]>(messages);
-
-  /* ----------------------------------------------------------
-   * ធ្វើសមកាលកម្មសារពីទំព័រមេ
-   *
-   * ពេលទំព័រមេទទួលសារដែលបានធ្វើបច្ចុប្បន្នភាពពី API ឬ
-   * ស្រទាប់ពេលវេលាពិត ត្រូវធ្វើបច្ចុប្បន្នភាពបញ្ជីបង្ហាញក្នុងមូលដ្ឋាន។
-   * ---------------------------------------------------------- */
-
-  useEffect(() => {
-    setLocalMessages(messages);
-  }, [messages]);
 
   /* ==========================================================
  * SEND MESSAGE FROM COMPOSER
@@ -515,7 +817,8 @@ const handleComposerSendMessage = (
       ? {
           id: replyingTo.id,
           sender: replyingTo.sender,
-          text: replyingTo.text,
+          senderId: replyingTo.senderId,
+          text: describeForReply(replyingTo),
         }
       : undefined;
 
@@ -528,6 +831,23 @@ const handleComposerSendMessage = (
   /* --------------------------------------------------------
    * Clear reply mode.
    * -------------------------------------------------------- */
+
+  setReplyingTo(null);
+};
+
+const handleComposerSendVoice = (file: File, durationMs: number) => {
+  onSendVoice?.(
+    file,
+    durationMs,
+    replyingTo
+      ? {
+          id: replyingTo.id,
+          sender: replyingTo.sender,
+          senderId: replyingTo.senderId,
+          text: describeForReply(replyingTo),
+        }
+      : undefined,
+  );
 
   setReplyingTo(null);
 };
@@ -599,53 +919,10 @@ const loadMessageReactions = async (
 };
 
 /* ==========================================================
- * LOAD REACTIONS FOR CURRENT MESSAGES
- * ========================================================== */
-
-/* ==========================================================
- * LOAD ALL REACTIONS FOR CURRENT CONVERSATION
- *
- * Uses ONE API request for the whole conversation.
- * ========================================================== */
-
-const loadConversationReactions = async () => {
-  try {
-    const response = await fetch(
-      `/api/conversations/${encodeURIComponent(
-        conversationId,
-      )}/reactions`,
-      {
-        method: "GET",
-        cache: "no-store",
-      },
-    );
-
-    if (!response.ok) {
-      return;
-    }
-
-    const result = await response.json();
-
-    if (!result.success) {
-      return;
-    }
-
-    setReactions(
-      result.data &&
-        typeof result.data === "object"
-        ? result.data
-        : {},
-    );
-  } catch (error) {
-    console.error(
-      "Failed to load conversation reactions:",
-      error,
-    );
-  }
-};
-
-/* ==========================================================
  * LOAD REACTIONS WHEN CONVERSATION / MESSAGE COUNT CHANGES
+ *
+ * `cancelled` ការពារ response ចាស់ (ការសន្ទនាមុន)
+ * មិនឱ្យសរសេរជាន់លើប្រតិកម្មរបស់ការសន្ទនាបច្ចុប្បន្ន។
  * ========================================================== */
 
 useEffect(() => {
@@ -653,8 +930,22 @@ useEffect(() => {
     return;
   }
 
-  void loadConversationReactions();
-}, [conversationId, localMessages.length]);
+  let cancelled = false;
+
+  void fetchConversationReactions(conversationId).then((data) => {
+    if (!cancelled && data) {
+      setReactions(data);
+    }
+  });
+
+  return () => {
+    cancelled = true;
+  };
+}, [conversationId, messages.length]);
+
+/* ==========================================================
+ * REALTIME REACTIONS
+ * ========================================================== */
 
 useEffect(() => {
   if (!conversationId) {
@@ -664,17 +955,18 @@ useEffect(() => {
   let cancelled = false;
 
   const channel = subscribeToReactions(() => {
-    if (cancelled) {
-      return;
-    }
-    void loadConversationReactions();
+    void fetchConversationReactions(conversationId).then((data) => {
+      if (!cancelled && data) {
+        setReactions(data);
+      }
+    });
   });
 
   return () => {
     cancelled = true;
     void channel.unsubscribe();
   };
-  }, [conversationId]);
+}, [conversationId]);
 
 /* ==========================================================
  * TOGGLE REACTION
@@ -771,14 +1063,56 @@ const handleReaction = async (
  * រមូរស្វ័យប្រវត្តិតែពេលអ្នកប្រើនៅជិត
  * ផ្នែកខាងក្រោមនៃការសន្ទនា។
  * ========================================================== */
-const hasInitializedMessages =
-  useRef(false);
+/**
+ * ថាតើអ្នកប្រើនៅជិតខាងក្រោម *មុនពេល* សារថ្មីចូលមក។
+ * ធ្វើបច្ចុប្បន្នភាពនៅក្នុង scroll handler។
+ */
+const isNearBottomRef = useRef(true);
 
-  const handleMessagesScroll = () => {
+/**
+ * id និងចំនួនសារពី render មុន ដើម្បីបែងចែក
+ * "សារថ្មី" ពីការកែសារ / status / ការលុប។
+ */
+const lastMessageIdRef = useRef<string | null>(null);
+const messageCountRef = useRef(0);
+
+/** Scroll position saved before older messages are added on top. */
+const restoreScrollRef = useRef<{
+  scrollHeight: number;
+  scrollTop: number;
+  firstId: string | null;
+} | null>(null);
+
+useLayoutEffect(() => {
+  const saved = restoreScrollRef.current;
+  const container = messagesContainerRef.current;
+
+  if (!saved || !container) {
+    return;
+  }
+
+  if (messages[0]?.id !== saved.firstId) {
+    // Older messages were added above: keep the same messages in view.
+    container.scrollTop =
+      container.scrollHeight - saved.scrollHeight + saved.scrollTop;
+    restoreScrollRef.current = null;
+  } else if (!isLoadingOlder) {
+    // Finished without adding anything.
+    restoreScrollRef.current = null;
+  }
+}, [messages, isLoadingOlder]);
+
+const handleMessagesScroll = () => {
   const container = messagesContainerRef.current;
 
   if (!container) {
     return;
+  }
+
+  // A menu opened on a message would float away from it: close it.
+  if (activeMessageId || reactionMessageId) {
+    setActiveMessageId(null);
+    setReactionMessageId(null);
   }
 
   const distanceFromBottom =
@@ -787,6 +1121,24 @@ const hasInitializedMessages =
     container.clientHeight;
 
   const isNearBottom = distanceFromBottom < 120;
+
+  isNearBottomRef.current = isNearBottom;
+
+  // Near the top: load the previous page, keeping the view still.
+  if (
+    container.scrollTop < 150 &&
+    hasOlderMessages &&
+    !isLoadingOlder &&
+    onLoadOlder &&
+    !restoreScrollRef.current
+  ) {
+    restoreScrollRef.current = {
+      scrollHeight: container.scrollHeight,
+      scrollTop: container.scrollTop,
+      firstId: messages[0]?.id ?? null,
+    };
+    onLoadOlder();
+  }
 
   setShowScrollButton(!isNearBottom);
 
@@ -795,23 +1147,27 @@ const hasInitializedMessages =
   }
 };
 
- useEffect(() => {
-  const container = messagesContainerRef.current;
+useEffect(() => {
+  const lastMessage = messages[messages.length - 1];
+  const lastMessageId = lastMessage?.id ?? null;
 
-  if (!container) {
+  const previousLastMessageId = lastMessageIdRef.current;
+  const previousCount = messageCountRef.current;
+
+  lastMessageIdRef.current = lastMessageId;
+  messageCountRef.current = messages.length;
+
+  // គ្មានសារថ្មីទេ (កែសារ, status delivered/read, លុប)។
+  if (
+    !lastMessage ||
+    lastMessageId === previousLastMessageId ||
+    messages.length <= previousCount
+  ) {
     return;
   }
 
-  const distanceFromBottom =
-    container.scrollHeight -
-    container.scrollTop -
-    container.clientHeight;
-
-  const isNearBottom = distanceFromBottom < 120;
-
-  if (!hasInitializedMessages.current) {
-    hasInitializedMessages.current = true;
-
+  // ការផ្ទុកលើកដំបូង៖ លោតទៅខាងក្រោមភ្លាមៗ។
+  if (previousLastMessageId === null) {
     messagesEndRef.current?.scrollIntoView({
       behavior: "auto",
       block: "end",
@@ -820,25 +1176,33 @@ const hasInitializedMessages =
     return;
   }
 
-  if (isNearBottom) {
+  // សាររបស់ខ្លួន ឬអ្នកប្រើនៅខាងក្រោមរួចហើយ៖ រមូរតាម។
+  if (lastMessage.sender === "me" || isNearBottomRef.current) {
     messagesEndRef.current?.scrollIntoView({
       behavior: "smooth",
       block: "end",
     });
 
-    setNewMessageCount(0);
-  } else {
-    setNewMessageCount((count) => count + 1);
+    return;
   }
-}, [localMessages]);
+
+  // អ្នកប្រើកំពុងអានសារចាស់ៗ៖ រាប់សារថ្មី។
+  setNewMessageCount((count) => count + 1);
+}, [messages]);
 
   /* ==========================================================
      ទទួលការសន្ទនាដែលបានជ្រើស
      ========================================================== */
 
-  const conversation =
-    conversations[conversationId] ??
-    conversations.sopheak;
+  const displayName =
+    conversationName?.trim() || t("Conversation");
+
+  const displayFallback =
+    conversationFallback ||
+    displayName.charAt(0).toUpperCase();
+
+  const isRemoteOnline =
+    presence?.status === "online";
 
 
   /* ==========================================================
@@ -893,8 +1257,8 @@ const hasInitializedMessages =
       <button
         type="button"
         onClick={onBack}
-        aria-label="ត្រឡប់ទៅការសន្ទនា"
-        title="ត្រឡប់ទៅការសន្ទនា"
+        aria-label={t("Back to conversations")}
+        title={t("Back to conversations")}
         className="
           flex
           h-9
@@ -923,7 +1287,9 @@ const hasInitializedMessages =
      * -------------------------------------------------------- */}
 
     <Avatar
-  fallback={conversation?.fallback ?? "S"}
+  src={conversationAvatarUrl ?? undefined}
+  alt={displayName}
+  fallback={displayFallback}
   size="md"
   online={presence?.status === "online"}
   className="transition-transform duration-200 hover:scale-[1.03]"
@@ -942,7 +1308,7 @@ const hasInitializedMessages =
   transition-colors
   duration-200
 ">
-        {conversation?.name ?? "ការសន្ទនា"}
+        {displayName}
       </h2>
 
       <p
@@ -954,12 +1320,14 @@ const hasInitializedMessages =
         ].join(" ")}
       >
          {isTyping
-  ? "កំពុងវាយ..."
+  ? t("typing...")
+  : statusText
+    ? statusText
   : presence?.status === "online"
-    ? "កំពុងអនឡាញ"
+    ? t("Online")
     : presence?.lastSeen
-      ? `បានឃើញចុងក្រោយ ${presence.lastSeen}`
-      : "ក្រៅបណ្តាញ"}
+      ? t("Last seen {when}", { when: presence.lastSeen })
+      : t("Offline")}
       </p>
     </div>
   </div>
@@ -970,61 +1338,70 @@ const hasInitializedMessages =
 
   <div className="flex shrink-0 items-center gap-1.5">
     {/* --------------------------------------------------------
-     * CALL BUTTON
+     * SEARCH BUTTON
      * -------------------------------------------------------- */}
 
     <button
       type="button"
-      aria-label="ចាប់ផ្តើមការហៅ"
-      title="ចាប់ផ្តើមការហៅ"
-      className="
-        flex
-        h-9
-        w-9
-        items-center
-        justify-center
-        rounded-lg
-        text-base
-        text-[var(--text-secondary)]
-        transition-all
-        duration-150
-        hover:scale-[1.04]
-        hover:bg-[var(--surface-hover)]
-        hover:text-[var(--text-primary)]
-        active:scale-95
-      "
+      onClick={() => (isSearchOpen ? closeSearch() : setIsSearchOpen(true))}
+      aria-label={t("Search in conversation")}
+      aria-pressed={isSearchOpen}
+      title={t("Search in conversation")}
+      className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
     >
-      ☎
+      ⌕
     </button>
 
     {/* --------------------------------------------------------
-     * VIDEO BUTTON
+     * CALL BUTTONS (1:1 only)
      * -------------------------------------------------------- */}
 
-    <button
-      type="button"
-      aria-label="ចាប់ផ្តើមការហៅវីដេអូ"
-      title="ចាប់ផ្តើមការហៅវីដេអូ"
-      className="
-        hidden
-        h-9
-        w-9
-        items-center
-        justify-center
-        rounded-lg
-        text-base
-        text-[var(--text-secondary)]
-        transition-all
-        duration-150
-        hover:scale-[1.04]
-        hover:bg-[var(--surface-hover)]
-        hover:text-[var(--text-primary)]
-        active:scale-95
-        sm:flex
-      "
-    >
-      ▣
-    </button>
+    {isGroup && onStartGroupCall && (
+      <>
+        <button
+          type="button"
+          onClick={() => onStartGroupCall(false)}
+          aria-label={t("Start group call")}
+          title={t("Group voice call")}
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
+        >
+          ☎
+        </button>
+        <button
+          type="button"
+          onClick={() => onStartGroupCall(true)}
+          aria-label={t("Start group video call")}
+          title={t("Group video call")}
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
+        >
+          ▣
+        </button>
+      </>
+    )}
+
+    {onStartCall && (
+      <>
+        <button
+          type="button"
+          onClick={() => onStartCall(false)}
+          aria-label={t("Start a call")}
+          title={t("Voice call")}
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
+        >
+          ☎
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onStartCall(true)}
+          aria-label={t("Start a video call")}
+          title={t("Video call")}
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-base text-(--text-secondary) transition-all duration-150 hover:scale-[1.04] hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95"
+        >
+          ▣
+        </button>
+      </>
+    )}
 
     {/* --------------------------------------------------------
      * MORE BUTTON
@@ -1032,8 +1409,8 @@ const hasInitializedMessages =
 
     <button
       type="button"
-      aria-label="ជម្រើសការសន្ទនាបន្ថែម"
-      title="ជម្រើសបន្ថែម"
+      aria-label={t("More conversation options")}
+      title={t("More options")}
       className="
         flex
         h-9
@@ -1058,7 +1435,120 @@ const hasInitializedMessages =
 
   </header>
 
-  
+  {currentPin && (
+    <div className="flex shrink-0 items-center gap-2 border-b border-(--border) bg-(--surface) px-4 py-1.5">
+      <button
+        type="button"
+        onClick={() => {
+          void goToMessage(currentPin.id);
+          setPinIndex((safePinIndex + 1) % pinnedMessages.length);
+        }}
+        aria-label={t("Go to pinned message")}
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1 py-1 text-left hover:bg-(--surface-hover)"
+      >
+        <span aria-hidden="true" className="text-sm">📌</span>
+        <span className="min-w-0">
+          <span className="block text-[11px] font-semibold text-(--primary)">
+            {t("Pinned message")}
+            {pinnedMessages.length > 1
+              ? ` ${safePinIndex + 1} / ${pinnedMessages.length}`
+              : ""}
+          </span>
+          <span className="block truncate text-xs text-(--text-secondary)">
+            {describeForReply(currentPin) || "…"}
+          </span>
+        </span>
+      </button>
+
+      {onPinMessage && (
+        <button
+          type="button"
+          onClick={() => onPinMessage(currentPin.id, false)}
+          aria-label={t("Unpin message")}
+          title={t("Unpin")}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-primary)"
+        >
+          ×
+        </button>
+      )}
+    </div>
+  )}
+
+  {isSearchOpen && (
+    <div className="flex shrink-0 items-center gap-2 border-b border-(--border) bg-(--surface) px-4 py-2">
+      <label htmlFor="conversation-search" className="sr-only">
+        {t("Search messages")}
+      </label>
+      <input
+        id="conversation-search"
+        type="search"
+        autoFocus
+        value={searchQuery}
+        onChange={(event) => {
+          setSearchQuery(event.target.value);
+          setMatchFromEnd(0);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            closeSearch();
+          }
+
+          if (event.key === "Enter" && searchMatches.length > 0) {
+            event.preventDefault();
+            // Enter = older, Shift+Enter = newer
+            setMatchFromEnd((current) =>
+              event.shiftKey
+                ? (current - 1 + searchMatches.length) % searchMatches.length
+                : (current + 1) % searchMatches.length,
+            );
+          }
+        }}
+        placeholder={t("Search messages…")}
+        className="h-8 min-w-0 flex-1 rounded-lg border border-(--border) bg-(--background) px-3 text-sm outline-none focus:border-(--primary)"
+      />
+
+      <span className="shrink-0 text-xs text-(--text-muted)" aria-live="polite">
+        {searchQuery.trim()
+          ? searchMatches.length > 0
+            ? `${searchMatches.length - Math.min(matchFromEnd, searchMatches.length - 1)}/${searchMatches.length}`
+            : t("No results")
+          : ""}
+      </span>
+
+      <button
+        type="button"
+        aria-label={t("Older result")}
+        disabled={searchMatches.length < 2}
+        onClick={() =>
+          setMatchFromEnd((current) => (current + 1) % searchMatches.length)
+        }
+        className="h-8 w-8 rounded-lg text-(--text-secondary) hover:bg-(--surface-hover) disabled:opacity-40"
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        aria-label={t("Newer result")}
+        disabled={searchMatches.length < 2}
+        onClick={() =>
+          setMatchFromEnd(
+            (current) => (current - 1 + searchMatches.length) % searchMatches.length,
+          )
+        }
+        className="h-8 w-8 rounded-lg text-(--text-secondary) hover:bg-(--surface-hover) disabled:opacity-40"
+      >
+        ↓
+      </button>
+      <button
+        type="button"
+        aria-label={t("Close search")}
+        onClick={closeSearch}
+        className="h-8 w-8 rounded-lg text-(--text-muted) hover:bg-(--surface-hover)"
+      >
+        ×
+      </button>
+    </div>
+  )}
 
       {/* ======================================================
          MESSAGE HISTORY
@@ -1066,14 +1556,40 @@ const hasInitializedMessages =
 
       <div
   ref={messagesContainerRef}
+  data-message-list
   onScroll={handleMessagesScroll}
   className="relative min-h-0 flex-1 overflow-y-auto"
 >
 
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-5 sm:px-4 sm:py-6">
 
+{messages.length > 0 && (hasOlderMessages || isLoadingOlder) && (
+  <div className="flex justify-center">
+    <button
+      type="button"
+      onClick={() => {
+        const container = messagesContainerRef.current;
+
+        if (container && !restoreScrollRef.current) {
+          restoreScrollRef.current = {
+            scrollHeight: container.scrollHeight,
+            scrollTop: container.scrollTop,
+            firstId: messages[0]?.id ?? null,
+          };
+        }
+
+        onLoadOlder?.();
+      }}
+      disabled={isLoadingOlder}
+      className="rounded-full border border-(--border) bg-(--surface) px-3 py-1 text-xs text-(--text-secondary) transition hover:bg-(--surface-hover) disabled:opacity-60"
+    >
+      {isLoadingOlder ? t("Loading older messages…") : t("Load older messages")}
+    </button>
+  </div>
+)}
+
 <div className="space-y-1">
-  {localMessages.length === 0 ? (
+  {messages.length === 0 ? (
    <div className="flex min-h-[320px] items-center justify-center px-6 transition-all duration-200">
       <div className="flex flex-col items-center text-center animate-in fade-in zoom-in-95 duration-200">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[var(--surface-hover)] text-2xl shadow-sm transition-transform duration-200 hover:scale-[1.04] hover:shadow-md">
@@ -1081,16 +1597,16 @@ const hasInitializedMessages =
       </div>
 
         <h3 className="mt-4 text-base font-semibold text-[var(--text-primary)] transition-all duration-200">
-          មិនទាន់មានសារ
+          {t("No messages yet")}
         </h3>
 
         <p className="mx-auto mt-1 max-w-sm text-sm leading-5 text-[var(--text-secondary)] transition-all duration-200">
-          ចាប់ផ្តើមការសន្ទនាដោយផ្ញើសារដំបូង។
+          {t("Start the conversation by sending the first message.")}
         </p>
       </div>
     </div>
   ) : (
-    localMessages.map((message, index) => {
+    messages.map((message, index) => {
     /* --------------------------------------------------------
      * MESSAGE GROUPING
      *
@@ -1099,16 +1615,27 @@ const hasInitializedMessages =
 
     const isMine = message.sender === "me";
 
-    const previousMessage = localMessages[index - 1];
-    const nextMessage = localMessages[index + 1];
+    const previousMessage = messages[index - 1];
+    const nextMessage = messages[index + 1];
+
+    // In groups, different people are different "senders".
+    const senderKey = (item: Message) =>
+      item.sender === "me" ? "me" : (item.senderId ?? "other");
 
     const isFirstInGroup =
       !previousMessage ||
-      previousMessage.sender !== message.sender;
+      senderKey(previousMessage) !== senderKey(message);
 
     const isLastInGroup =
       !nextMessage ||
-      nextMessage.sender !== message.sender;
+      senderKey(nextMessage) !== senderKey(message);
+
+    const senderProfile =
+      isGroup && !isMine && message.senderId
+        ? senderProfiles?.[message.senderId]
+        : undefined;
+
+    const showSenderName = isGroup && !isMine && isFirstInGroup;
 
     /* --------------------------------------------------------
      * GROUP SPACING
@@ -1124,10 +1651,12 @@ const hasInitializedMessages =
     return (
       <div
         key={message.id}
+        id={`message-${message.id}`}
         className={[
-          "group flex w-full",
+          "group flex w-full flex-wrap scroll-mt-24 rounded-xl transition-colors",
           spacingClass,
           isMine ? "justify-end" : "justify-start",
+          activeMatchId === message.id ? "bg-(--primary)/10" : "",
         ].join(" ")}
       >
         {/* ====================================================
@@ -1141,15 +1670,35 @@ const hasInitializedMessages =
           ].join(" ")}
         >
           {/* ==================================================
+           * SENDER AVATAR (groups: last message of each run)
+           * ================================================== */}
+
+          {isGroup && !isMine && (
+            <div className="w-8 shrink-0">
+              {isLastInGroup && (
+                <Avatar
+                  src={senderProfile?.avatarUrl ?? undefined}
+                  alt={senderProfile?.displayName ?? t("Member")}
+                  fallback={senderProfile?.displayName ?? "?"}
+                  size="sm"
+                />
+              )}
+            </div>
+          )}
+
+          {/* ==================================================
            * MESSAGE BUBBLE
            * ================================================== */}
 
           <div
             className={[
-              "min-w-0 px-3.5 py-2.5 shadow-sm transition-all duration-200 hover:-translate-y-px hover:shadow-md",
-              isMine
-                ? "bg-[var(--primary)] text-white"
-                : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)]",
+              "min-w-0 transition-all duration-200",
+              !message.deleted && (message.sticker || message.gifUrl)
+                ? // Stickers and GIFs float without a bubble.
+                  "bg-transparent text-(--text-primary)"
+                : isMine
+                  ? "bg-[var(--primary)] px-3.5 py-2.5 text-white shadow-sm hover:-translate-y-px hover:shadow-md"
+                  : "border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[var(--text-primary)] shadow-sm hover:-translate-y-px hover:shadow-md",
 
               /* ----------------------------------------------
                * BUBBLE CORNERS
@@ -1169,14 +1718,64 @@ const hasInitializedMessages =
             ].join(" ")}
           >
 
+            {showSenderName && (
+              <p className="mb-0.5 truncate text-xs font-semibold text-(--primary)">
+                {senderProfile?.displayName ?? t("Former member")}
+              </p>
+            )}
+
+            {message.forwarded && !message.deleted && (
+              <p
+                className={[
+                  "mb-1 text-[11px] italic",
+                  isMine ? "text-white/70" : "text-(--text-muted)",
+                ].join(" ")}
+              >
+                ↪ Forwarded
+              </p>
+            )}
+
             {/* ------------------------------------------------
  * REPLY REFERENCE
  *
  * Shows the original message that this message
- * is replying to.
+ * is replying to. Click → scroll to it.
  * ------------------------------------------------ */}
 
-{editingMessageId === message.id ? (
+{message.replyTo && !message.deleted && (
+  <button
+    type="button"
+    onClick={() => void goToMessage(message.replyTo!.id)}
+    className={[
+      "mb-1.5 block w-full rounded-lg border-l-2 px-2.5 py-1.5 text-left text-xs",
+      isMine
+        ? "border-white/60 bg-white/10 text-white/85"
+        : "border-(--primary) bg-(--surface-hover) text-(--text-secondary)",
+    ].join(" ")}
+  >
+    <span className="block font-semibold">
+      {message.replyTo.sender === "me"
+        ? t("You")
+        : (message.replyTo.senderId &&
+            senderProfiles?.[message.replyTo.senderId]?.displayName) ||
+          (isGroup ? t("Member") : displayName)}
+    </span>
+    <span className="line-clamp-2 break-words">
+      {message.replyTo.text || "…"}
+    </span>
+  </button>
+)}
+
+{message.deleted ? (
+  <p
+    className={[
+      "text-sm italic",
+      isMine ? "text-white/70" : "text-(--text-muted)",
+    ].join(" ")}
+  >
+    🚫 {t("This message was deleted")}
+  </p>
+) : editingMessageId === message.id ? (
   <div className="min-w-[220px] space-y-2">
     <textarea
       value={editingText}
@@ -1203,7 +1802,8 @@ const hasInitializedMessages =
       onKeyDown={(event) => {
         if (
           event.key === "Enter" &&
-          !event.shiftKey
+          !event.shiftKey &&
+          !event.nativeEvent.isComposing
         ) {
           event.preventDefault();
           handleSaveEdit();
@@ -1229,7 +1829,7 @@ const hasInitializedMessages =
           hover:bg-white/10
         "
       >
-        បោះបង់
+        {t("Cancel")}
       </button>
 
       <button
@@ -1249,17 +1849,136 @@ const hasInitializedMessages =
           disabled:opacity-40
         "
       >
-        រក្សាទុក
+        {t("Save")}
       </button>
     </div>
   </div>
 ) : (
   <>
-     
+     {message.storyRef && !message.deleted && (
+       <div className="mb-1.5 flex items-center gap-2">
+         <span className="w-0.5 self-stretch rounded-full bg-current opacity-40" aria-hidden />
+         <div
+           className={[
+             "relative flex h-16 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md text-[7px] leading-tight text-white",
+             message.storyRef.expired
+               ? "bg-black/30"
+               : message.storyRef.kind === "text"
+                 ? (STORY_BACKGROUND_CLASSES[message.storyRef.background as StoryBackground] ??
+                   STORY_BACKGROUND_CLASSES.indigo)
+                 : "bg-black",
+           ].join(" ")}
+         >
+           {message.storyRef.expired ? (
+             <span className="px-0.5 text-center opacity-70">{t("Story expired")}</span>
+           ) : message.storyRef.imageUrl ? (
+             // Signed storage URL.
+             // eslint-disable-next-line @next/next/no-img-element
+             <img src={message.storyRef.imageUrl} alt={t("Story")} className="h-full w-full object-cover" />
+           ) : (
+             <span className="line-clamp-4 px-0.5 text-center">{message.storyRef.text}</span>
+           )}
+         </div>
+         <span className="text-[11px] opacity-75">
+           {t(
+             describeStoryRef(message.storyRef, isMine),
+             { emoji: message.storyRef.reaction ?? "" },
+           )}
+         </span>
+       </div>
+     )}
+
+     {message.callInfo && (
+       <div className="flex min-w-[200px] items-center gap-3">
+         <span
+           className={[
+             "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-base",
+             message.callInfo.status === "missed" && !isMine
+               ? "bg-red-500/20"
+               : isMine
+                 ? "bg-white/20"
+                 : "bg-(--surface-hover)",
+           ].join(" ")}
+           aria-hidden
+         >
+           {message.callInfo.video ? "📹" : "📞"}
+         </span>
+         <span className="min-w-0 flex-1 text-sm">
+           {describeCall(message.callInfo, isMine).replace(/^\S+\s/, "")}
+         </span>
+         {message.callInfo.group &&
+         message.callInfo.status === "ongoing" &&
+         onJoinGroupCall &&
+         activeGroupCallId !== message.callInfo.callId ? (
+           <button
+             type="button"
+             onClick={() => onJoinGroupCall(message.callInfo!.callId, message.callInfo!.video)}
+             className="shrink-0 rounded-full bg-green-500 px-3 py-1 text-xs font-semibold text-white hover:bg-green-600"
+           >
+             {t("Join")}
+           </button>
+         ) : !message.callInfo.group && onStartCall ? (
+           <button
+             type="button"
+             onClick={() => onStartCall(message.callInfo!.video)}
+             className={[
+               "shrink-0 rounded-full px-3 py-1 text-xs font-semibold",
+               isMine ? "bg-white/20 hover:bg-white/30" : "bg-(--surface-hover) hover:brightness-110",
+             ].join(" ")}
+           >
+             {t("Call back")}
+           </button>
+         ) : null}
+       </div>
+     )}
+
+     {message.sticker && (
+       <span role="img" aria-label={`Sticker ${message.sticker}`} className="block select-none text-6xl leading-none">
+         {message.sticker}
+       </span>
+     )}
+
+     {message.gifUrl && (
+       // Tenor GIF of unknown size.
+       // eslint-disable-next-line @next/next/no-img-element
+       <img
+         src={message.gifUrl}
+         alt={t("GIF")}
+         loading="lazy"
+         referrerPolicy="no-referrer"
+         className="max-h-60 max-w-60 rounded-xl"
+       />
+     )}
+
+     {message.poll && (
+       <PollCard
+         poll={message.poll}
+         isMine={isMine}
+         currentUserId={currentUserId}
+         canClose={isGroupOwner}
+         voterName={(userId) =>
+           userId === currentUserId
+             ? t("You")
+             : (senderProfiles?.[userId]?.displayName ?? t("Former member"))
+         }
+         onVote={
+           onVotePoll
+             ? (pollId, optionIds) => onVotePoll(message.id, pollId, optionIds)
+             : undefined
+         }
+         onClose={
+           onClosePoll ? (pollId) => onClosePoll(message.id, pollId) : undefined
+         }
+       />
+     )}
+
      {message.imageUrl && (
+  // Remote user upload of unknown size; next/image needs fixed
+  // dimensions and remotePatterns, so a plain <img> is used.
+  // eslint-disable-next-line @next/next/no-img-element
   <img
     src={message.imageUrl}
-    alt="Shared image"
+    alt={t("Shared image")}
     className="
       mb-2
       max-h-80
@@ -1273,6 +1992,11 @@ const hasInitializedMessages =
     "
     loading="lazy"
     onClick={() => {
+      if (onOpenImage) {
+        onOpenImage(message.id);
+        return;
+      }
+
       setSelectedImageUrl(
         message.imageUrl ?? null,
       );
@@ -1281,13 +2005,86 @@ const hasInitializedMessages =
 )}
 
     {/* ============================================================
+     * FILE ATTACHMENT
+     * ============================================================ */}
+    {message.file && message.file.type.startsWith("audio/") && (
+      <AudioPlayer
+        url={message.file.url}
+        durationMs={message.file.voiceDurationMs}
+        voice={message.file.voiceDurationMs != null}
+        name={message.file.name}
+        onPrimary={isMine}
+      />
+    )}
+
+    {message.file && message.file.type.startsWith("video/") && (
+      <video
+        src={message.file.url ?? undefined}
+        controls
+        preload="metadata"
+        playsInline
+        aria-label={message.file.name}
+        className="mb-2 max-h-80 max-w-full rounded-xl bg-black"
+      />
+    )}
+
+    {message.file &&
+      !message.file.type.startsWith("audio/") &&
+      !message.file.type.startsWith("video/") && (
+      <a
+        href={message.file.url ?? undefined}
+        download={message.file.name}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-disabled={!message.file.url}
+        className={[
+          "mb-1.5 flex min-w-[200px] items-center gap-3 rounded-xl px-3 py-2.5 transition-colors",
+          isMine
+            ? "bg-white/15 hover:bg-white/25"
+            : "bg-(--surface-hover) hover:bg-(--surface-active)",
+        ].join(" ")}
+      >
+        <span
+          aria-hidden="true"
+          className={[
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg",
+            isMine ? "bg-white/20" : "bg-(--primary)/15",
+          ].join(" ")}
+        >
+          📄
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-medium">
+            {message.file.name}
+          </span>
+          <span
+            className={[
+              "block text-xs",
+              isMine ? "text-white/70" : "text-(--text-muted)",
+            ].join(" ")}
+          >
+            {formatFileSize(message.file.size)} · {t("Download")}
+          </span>
+        </span>
+      </a>
+    )}
+
+    {/* ============================================================
      * MESSAGE TEXT
      * ============================================================ */}
     {message.text && (
-      <p className="whitespace-pre-wrap break-words text-sm leading-5">
-        {message.text}
-      </p>
+      <MessageText
+        text={message.text}
+        isMine={isMine}
+        knownUsernames={knownUsernames}
+        myUsername={currentUsername}
+      />
     )}
+
+    {message.text && !message.imageUrl && !message.file && (() => {
+      const url = findFirstUrl(message.text);
+      return url ? <LinkPreviewCard url={url} isMine={isMine} /> : null;
+    })()}
   </>
 )}
 
@@ -1297,7 +2094,7 @@ const hasInitializedMessages =
  * Displays reactions that users added to this message.
  * ------------------------------------------------ */}
 
-{(reactions[message.id]?.length ?? 0) > 0 && (
+{!message.deleted && (reactions[message.id]?.length ?? 0) > 0 && (
   <div
     className="
       mt-1
@@ -1327,7 +2124,7 @@ const hasInitializedMessages =
           "hover:bg-[var(--surface-hover)]",
           "hover:scale-105 active:scale-95",
         ].join(" ")}
-        aria-label={`ប្រតិកម្ម ${reaction.emoji}`}
+        aria-label={t("Reaction {emoji}", { emoji: reaction.emoji })}
       >
         <span>{reaction.emoji}</span>
 
@@ -1363,13 +2160,13 @@ const hasInitializedMessages =
        ======================================================== */}
     {isMine && (
   <span
-    aria-label={`សារ ${message.status ?? "sent"}`}
+    aria-label={t("Message {status}", { status: t(message.status ?? "sent") })}
     title={
       message.status === "read"
-        ? "បានអាន"
+        ? t("Read")
         : message.status === "delivered"
-          ? "បានបញ្ជូន"
-          : "បានផ្ញើ"
+          ? t("Delivered")
+          : t("Sent")
     }
     className={
       message.status === "read"
@@ -1394,7 +2191,7 @@ const hasInitializedMessages =
  * MESSAGE ACTIONS
  * ============================================================ */}
 
-<div className="relative shrink-0">
+<div data-message-actions className={message.deleted ? "hidden" : "relative shrink-0"}>
 
   {/* ==========================================================
    * MOBILE ACTION BUTTON
@@ -1405,15 +2202,11 @@ const hasInitializedMessages =
 
   <button
     type="button"
-    onClick={() => {
-      setActiveMessageId((current) =>
-        current === message.id ? null : message.id,
-      );
-
-      setReactionMessageId(null);
+    onClick={(event) => {
+      toggleMessageMenu(message.id, event.currentTarget);
     }}
-    aria-label="ជម្រើសសារ"
-    title="ជម្រើសសារ"
+    aria-label={t("Message options")}
+    title={t("Message options")}
     className="
       flex
       h-8
@@ -1445,15 +2238,11 @@ const hasInitializedMessages =
 
   <button
     type="button"
-    onClick={() => {
-      setActiveMessageId((current) =>
-        current === message.id ? null : message.id,
-      );
-
-      setReactionMessageId(null);
+    onClick={(event) => {
+      toggleMessageMenu(message.id, event.currentTarget);
     }}
-    aria-label="ជម្រើសសារ"
-    title="ជម្រើសសារ"
+    aria-label={t("Message options")}
+    title={t("Message options")}
     className="
   hidden
   h-7
@@ -1483,7 +2272,10 @@ const hasInitializedMessages =
   {activeMessageId === message.id && (
     <div
       className={[
-        "absolute bottom-9 z-50 w-36 origin-bottom",
+        "absolute z-50 w-36 overflow-y-auto",
+        menuLayout.placement === "up"
+          ? "bottom-9 origin-bottom"
+          : "top-9 origin-top",
         "rounded-xl border",
         "border-(--border)",
         "bg-(--surface)",
@@ -1494,6 +2286,7 @@ const hasInitializedMessages =
           ? "right-0"
           : "left-0",
       ].join(" ")}
+      style={{ maxHeight: menuLayout.maxHeight }}
     >
 
       {/* ========================================================
@@ -1527,7 +2320,7 @@ const hasInitializedMessages =
         <span>↩</span>
 
         <span>
-          ឆ្លើយតប
+          {t("Reply")}
         </span>
       </button>
 
@@ -1565,7 +2358,7 @@ const hasInitializedMessages =
         <span>❤️</span>
 
         <span>
-          ប្រតិកម្ម
+          {t("React")}
         </span>
       </button>
 
@@ -1573,7 +2366,7 @@ const hasInitializedMessages =
  * EDIT
  * ======================================================== */}
 
-{isMine && (
+{isMine && !message.sticker && !message.gifUrl && !message.poll && !message.callInfo && (
   <button
     type="button"
     onClick={() => {
@@ -1597,7 +2390,7 @@ const hasInitializedMessages =
     <span>✏️</span>
 
     <span>
-      កែសម្រួល
+      {t("Edit")}
     </span>
   </button>
 )}
@@ -1612,10 +2405,70 @@ const hasInitializedMessages =
     className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-red-500 transition hover:bg-red-500/10"
   >
     <span>🗑️</span>
-    <span>លុប</span>
+    <span>{t("Delete")}</span>
   </button>
 )}
 
+
+      {/* ========================================================
+       * PIN / FORWARD
+       * ======================================================== */}
+
+      {onPinMessage && !message.deleted && (
+        <button
+          type="button"
+          onClick={() => {
+            onPinMessage(message.id, !message.pinnedAt);
+            setActiveMessageId(null);
+          }}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
+        >
+          <span>📌</span>
+          <span>{message.pinnedAt ? t("Unpin") : t("Pin")}</span>
+        </button>
+      )}
+
+      {onForwardMessage && !message.deleted && !message.poll && !message.callInfo && (
+        <button
+          type="button"
+          onClick={() => {
+            onForwardMessage(message);
+            setActiveMessageId(null);
+          }}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
+        >
+          <span>↪</span>
+          <span>{t("Forward")}</span>
+        </button>
+      )}
+
+      {onStarMessage && !message.deleted && (
+        <button
+          type="button"
+          onClick={() => {
+            onStarMessage(message.id, !starredMessageIds?.has(message.id));
+            setActiveMessageId(null);
+          }}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
+        >
+          <span>{starredMessageIds?.has(message.id) ? "★" : "☆"}</span>
+          <span>{starredMessageIds?.has(message.id) ? t("Unstar") : t("Star")}</span>
+        </button>
+      )}
+
+      {onReportMessage && !isMine && !message.deleted && !message.callInfo && (
+        <button
+          type="button"
+          onClick={() => {
+            onReportMessage(message);
+            setActiveMessageId(null);
+          }}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-red-400 transition-colors hover:bg-red-500/10"
+        >
+          <span>🚩</span>
+          <span>{t("Report")}</span>
+        </button>
+      )}
 
       {/* ========================================================
        * COPY
@@ -1651,7 +2504,7 @@ const hasInitializedMessages =
         <span>⧉</span>
 
         <span>
-          ចម្លង
+          {t("Copy")}
         </span>
       </button>
 
@@ -1668,7 +2521,8 @@ const hasInitializedMessages =
   {reactionMessageId === message.id && (
     <div
       className={[
-        "absolute bottom-9 z-60",
+        "absolute z-60",
+        menuLayout.placement === "up" ? "bottom-9" : "top-9",
         "flex items-center gap-1",
         "rounded-xl border",
         "border-(--border)",
@@ -1697,8 +2551,8 @@ const hasInitializedMessages =
             setReactionMessageId(null);
             setActiveMessageId(null);
           }}
-          aria-label={`ប្រតិកម្ម ${emoji}`}
-          title={`ប្រតិកម្ម ${emoji}`}
+          aria-label={t("React {emoji}", { emoji })}
+          title={t("React {emoji}", { emoji })}
           className="
             flex
             h-8
@@ -1724,6 +2578,21 @@ const hasInitializedMessages =
 </div>
 
         </div>
+
+        {seenBy?.messageId === message.id && seenBy.names.length > 0 && (
+          <p
+            className="basis-full pt-0.5 pr-1 text-right text-[11px] text-(--text-muted)"
+            title={seenBy.names.join(", ")}
+          >
+            {seenBy.total > 1 && seenBy.names.length >= seenBy.total
+              ? t("Seen by everyone")
+              : t("Seen by {names}", {
+                  names: `${seenBy.names.slice(0, 3).join(", ")}${
+                    seenBy.names.length > 3 ? ` +${seenBy.names.length - 3}` : ""
+                  }`,
+                })}
+          </p>
+        )}
       </div>
     );
 }))}
@@ -1747,13 +2616,13 @@ const hasInitializedMessages =
       setNewMessageCount(0);
       setShowScrollButton(false);
     }}
-    aria-label="រមូរទៅសារថ្មីបំផុត"
-    title="រមូរទៅសារថ្មីបំផុត"
+    aria-label={t("Scroll to the newest message")}
+    title={t("Scroll to the newest message")}
     className="
-      absolute
+      sticky
       bottom-5
-      right-5
       z-40
+      self-end
       flex
       min-h-9
       items-center
@@ -1779,10 +2648,7 @@ const hasInitializedMessages =
 
     {newMessageCount > 0 && (
       <span>
-        {newMessageCount}{" "}
-        {newMessageCount === 1
-          ? "សារថ្មី"
-          : "សារថ្មី"}
+        {tn(newMessageCount, "{n} new message", "{n} new messages")}
       </span>
     )}
   </button>
@@ -1792,15 +2658,15 @@ const hasInitializedMessages =
   <div className="mt-2 flex items-end gap-3">
 
     <Avatar
-      fallback={conversation.fallback}
+      fallback={displayFallback}
       size="sm"
-      online={conversation.online}
+      online={isRemoteOnline}
     />
 
     <div>
 
       <p className="mb-1 text-xs text-[var(--text-secondary)]">
-        {conversation.name}
+        {displayName}
       </p>
 
       <div
@@ -1871,10 +2737,9 @@ const hasInitializedMessages =
     <div className="flex items-center justify-between gap-3">
       <div className="min-w-0">
         <p className="text-xs font-medium text-(--primary)">
-          កំពុងឆ្លើយតបទៅកាន់{" "}
-          {replyingTo.sender === "me"
-            ? "ខ្លួនអ្នក"
-            : conversation.name}
+          {t("Replying to {name}", {
+            name: replyingTo.sender === "me" ? t("yourself") : displayName,
+          })}
         </p>
 
         <p className="mt-0.5 truncate text-xs text-(--text-secondary)">
@@ -1885,8 +2750,8 @@ const hasInitializedMessages =
       <button
         type="button"
         onClick={() => setReplyingTo(null)}
-        aria-label="បោះបង់ការឆ្លើយតប"
-        title="បោះបង់ការឆ្លើយតប"
+        aria-label={t("Cancel reply")}
+        title={t("Cancel reply")}
         className="
   flex
   h-7
@@ -1915,6 +2780,12 @@ const hasInitializedMessages =
   onSendMessage={handleComposerSendMessage}
   onTypingChange={onTypingChange}
   onSelectFile={onSelectFile}
+  onSendVoice={onSendVoice ? handleComposerSendVoice : undefined}
+  onError={onError}
+  mentionCandidates={composerMentionCandidates}
+  onSendSticker={onSendSticker}
+  onSendGif={onSendGif}
+  onCreatePoll={isGroup ? onCreatePoll : undefined}
 />
 
 {/* ============================================================
@@ -1925,11 +2796,11 @@ const hasInitializedMessages =
   <div className="fixed inset-0 z-100 flex items-center justify-center bg-black/50 px-4">
     <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#171322] p-5 shadow-2xl">
       <h3 className="text-lg font-semibold text-white">
-        លុបសារនេះមែនទេ?
+        {t("Delete this message?")}
       </h3>
 
       <p className="mt-2 text-sm text-white/60">
-        តើអ្នកពិតជាចង់លុបសារនេះមែនទេ?
+        {t("Are you sure you want to delete this message?")}
       </p>
 
       <div className="mt-5 flex justify-end gap-3">
@@ -1941,7 +2812,7 @@ const hasInitializedMessages =
           }}
           className="rounded-xl px-4 py-2 text-sm font-medium text-white/70 transition hover:bg-white/10 hover:text-white"
         >
-          បោះបង់
+          {t("Cancel")}
         </button>
 
         {/* បញ្ជាក់ការលុប */}
@@ -1953,7 +2824,7 @@ const hasInitializedMessages =
           }}
           className="rounded-xl bg-red-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-600"
         >
-          លុប
+          {t("Delete")}
         </button>
       </div>
     </div>
@@ -1987,8 +2858,8 @@ const hasInitializedMessages =
 
     <button
       type="button"
-      aria-label="Close image preview"
-      title="Close"
+      aria-label={t("Close image preview")}
+      title={t("Close")}
       onClick={() => {
         setSelectedImageUrl(null);
       }}
@@ -2018,9 +2889,11 @@ const hasInitializedMessages =
      * FULL IMAGE
      * ======================================================== */}
 
+    {/* Full-size lightbox of a user upload (unknown dimensions). */}
+    {/* eslint-disable-next-line @next/next/no-img-element */}
     <img
       src={selectedImageUrl}
-      alt="Full size shared image"
+      alt={t("Full size shared image")}
       className="
         max-h-[90vh]
         max-w-[95vw]

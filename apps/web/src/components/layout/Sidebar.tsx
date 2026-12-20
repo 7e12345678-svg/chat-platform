@@ -1,41 +1,110 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 import { Avatar } from "@/components/ui/Avatar";
+import { t } from "@/lib/i18n";
+import { formatStatus, getInitial, type Profile } from "@/lib/profiles/profile";
 
 /* ============================================================
    SIDEBAR
    ============================================================ */
 
+export interface SidebarProps {
+  /** The signed-in user's profile (loaded by the page). */
+  profile?: Profile | null;
+  /** True while this user is in the online presence channel. */
+  isOnline?: boolean;
+  onOpenSettings?: () => void;
+  onNewGroup?: () => void;
+  onOpenFriends?: () => void;
+  onOpenNotifications?: () => void;
+  /** Incoming friend requests (badge on Friends). */
+  friendRequestCount?: number;
+  /** Unread messages + friend requests (badge on Notifications). */
+  notificationCount?: number;
+  /** Open the "Set a status" dialog. */
+  onSetStatus?: () => void;
+  /** Show the link to /admin. */
+  isAdmin?: boolean;
+  /** Which main page is showing. */
+  activeView?: "messages" | "feed";
+  onOpenMessages?: () => void;
+  onOpenFeed?: () => void;
+}
+
+function Badge({ count, label }: { count: number; label: string }) {
+  if (count <= 0) {
+    return null;
+  }
+
+  return (
+    <span
+      aria-label={`${count} ${t(label)}`}
+      className="ml-auto rounded-full bg-(--primary) px-2 py-0.5 text-[11px] font-semibold leading-none text-white"
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
 /**
  * Sidebar
  *
- * Main navigation area of the Chat Platform.
- *
- * Responsibilities:
- * - Application branding
- * - Main navigation
- * - Server/community navigation
- * - Current user area
- *
- * This component currently uses static UI data.
- * Real user/server data will be connected later.
+ * Branding, main navigation, a "New group" shortcut and the
+ * current user (with settings and logout).
  */
+export function Sidebar({
+  profile = null,
+  isOnline = false,
+  onOpenSettings,
+  onNewGroup,
+  onOpenFriends,
+  onOpenNotifications,
+  friendRequestCount = 0,
+  notificationCount = 0,
+  onSetStatus,
+  isAdmin = false,
+  activeView = "messages",
+  onOpenMessages,
+  onOpenFeed,
+}: SidebarProps = {}) {
+  const navClass = (active: boolean) =>
+    active
+      ? "flex w-full items-center gap-3 rounded-lg bg-[var(--surface-active)] px-3 py-2.5 text-sm font-medium text-[var(--text-primary)]"
+      : "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]";
 
-  export function Sidebar() {
   const router = useRouter();
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   async function handleLogout() {
-    const response = await fetch("/api/auth/logout", {
-      method: "POST",
-    });
-
-    if (!response.ok) {
+    // Ignore repeated clicks while a logout request is running.
+    if (isLoggingOut) {
       return;
     }
 
-    router.push("/auth/login");
+    setIsLoggingOut(true);
+
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+      });
+
+      if (!response.ok) {
+        console.error("Logout failed:", response.status);
+        setIsLoggingOut(false);
+        return;
+      }
+
+      // Keep the button disabled while navigating away.
+      router.push("/auth/login");
+    } catch (error) {
+      // Network error: avoid an unhandled promise rejection.
+      console.error("Logout request failed:", error);
+      setIsLoggingOut(false);
+    }
   }
 
   return (
@@ -57,7 +126,7 @@ import { Avatar } from "@/components/ui/Avatar";
             </p>
 
             <p className="text-xs text-[var(--text-muted)]">
-              Communication
+              {t("Communication")}
             </p>
           </div>
         </div>
@@ -72,99 +141,81 @@ import { Avatar } from "@/components/ui/Avatar";
 
         <button
           type="button"
-          className="flex w-full items-center gap-3 rounded-lg bg-[var(--surface-active)] px-3 py-2.5 text-sm font-medium text-[var(--text-primary)]"
+          onClick={onOpenMessages}
+          aria-current={activeView === "messages" ? "page" : undefined}
+          className={navClass(activeView === "messages")}
         >
           <span aria-hidden="true">💬</span>
-          Messages
+          {t("Messages")}
         </button>
+
+        {onOpenFeed && (
+          <button
+            type="button"
+            onClick={onOpenFeed}
+            aria-current={activeView === "feed" ? "page" : undefined}
+            className={navClass(activeView === "feed")}
+          >
+            <span aria-hidden="true">📰</span>
+            {t("Feed")}
+          </button>
+        )}
 
         <button
           type="button"
+          onClick={onOpenFriends}
           className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         >
           <span aria-hidden="true">👥</span>
-          Friends
+          {t("Friends")}
+          <Badge count={friendRequestCount} label="friend requests" />
         </button>
 
         <button
           type="button"
+          onClick={onOpenNotifications}
           className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         >
           <span aria-hidden="true">🔔</span>
-          Notifications
+          {t("Notifications")}
+          <Badge count={notificationCount} label="notifications" />
         </button>
+
+        {isAdmin && (
+          <Link
+            href="/admin"
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span aria-hidden="true">🛡️</span>
+            {t("Moderation")}
+          </Link>
+        )}
 
       </nav>
 
 
       {/* ======================================================
-         SERVERS
+         GROUPS
          ====================================================== */}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3">
+        <p className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-(--text-muted)">
+          {t("Groups")}
+        </p>
 
-        <div className="mb-2 flex items-center justify-between px-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Servers
-          </p>
-
-          <button
-            type="button"
-            aria-label="Add server"
-            className="rounded-md px-1.5 py-1 text-lg leading-none text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-          >
+        <button
+          type="button"
+          onClick={onNewGroup}
+          className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-(--surface-hover)"
+        >
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-(--secondary) text-lg leading-none">
             +
-          </button>
-        </div>
-
-
-        {/* Server 1 */}
-
-        <button
-          type="button"
-          className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
-        >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--secondary)] text-sm font-semibold">
-            A
           </div>
 
-          <span className="truncate text-sm text-[var(--text-secondary)]">
-            Angkor Community
+          <span className="truncate text-sm text-(--text-secondary)">
+            {t("New group")}
           </span>
         </button>
-
-
-        {/* Server 2 */}
-
-        <button
-          type="button"
-          className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
-        >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--secondary)] text-sm font-semibold">
-            D
-          </div>
-
-          <span className="truncate text-sm text-[var(--text-secondary)]">
-            Developers
-          </span>
-        </button>
-
-
-        {/* Server 3 */}
-
-        <button
-          type="button"
-          className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
-        >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--secondary)] text-sm font-semibold">
-            G
-          </div>
-
-          <span className="truncate text-sm text-[var(--text-secondary)]">
-            Gaming
-          </span>
-        </button>
-
       </div>
 
 
@@ -177,33 +228,52 @@ import { Avatar } from "@/components/ui/Avatar";
         <div className="flex items-center gap-3 rounded-lg p-2">
 
           <Avatar
-            fallback="H"
+            src={profile?.avatarUrl ?? undefined}
+            fallback={getInitial(profile?.displayName)}
             size="md"
-            online
+            online={isOnline}
           />
 
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-[var(--text-primary)]">
-              User
+            <p className="truncate text-sm font-medium text-(--text-primary)">
+              {profile?.displayName ?? "…"}
             </p>
 
-            <p className="text-xs text-[var(--success)]">
-              Online
-            </p>
+            {onSetStatus ? (
+              <button
+                type="button"
+                onClick={onSetStatus}
+                title={profile?.status ? t("Change status") : t("Set a status")}
+                className="block max-w-full truncate text-left text-xs text-(--text-muted) hover:text-(--text-primary)"
+              >
+                {profile?.status
+                  ? formatStatus(profile.status)
+                  : profile
+                    ? `@${profile.username} · ${t("Set a status")}`
+                    : ""}
+              </button>
+            ) : (
+              <p className="truncate text-xs text-(--text-muted)">
+                {profile ? `@${profile.username}` : ""}
+              </p>
+            )}
           </div>
 
           <button
   type="button"
-  aria-label="Logout"
+  aria-label={t("Logout")}
   onClick={handleLogout}
-  className="rounded-md p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+  disabled={isLoggingOut}
+  aria-busy={isLoggingOut}
+  className="rounded-md p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
 >
   ⇥
 </button>
 
           <button
             type="button"
-            aria-label="User settings"
+            aria-label={t("User settings")}
+            onClick={onOpenSettings}
             className="rounded-md p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             ⚙

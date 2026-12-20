@@ -1,3 +1,4 @@
+import { hasVerifiedFactor, readSessionClaims } from "@/lib/auth/mfa";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 /**
@@ -5,9 +6,13 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
  *
  * Returns:
  * - User object when authenticated
- * - null when no valid session exists
+ * - null when no valid session exists, or when the user has
+ *   two-factor login on and hasn't entered the code yet
+ *
+ * Pass { allowPendingMfa: true } for the routes that finish
+ * the two-factor step itself.
  */
-export async function requireUser() {
+export async function requireUser(options: { allowPendingMfa?: boolean } = {}) {
   const supabase = await createSupabaseServerClient();
 
   const {
@@ -17,6 +22,14 @@ export async function requireUser() {
 
   if (error || !user) {
     return null;
+  }
+
+  if (!options.allowPendingMfa && hasVerifiedFactor(user)) {
+    const { aal } = await readSessionClaims(supabase);
+
+    if (aal !== "aal2") {
+      return null;
+    }
   }
 
   return user;

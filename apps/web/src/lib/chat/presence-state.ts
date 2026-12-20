@@ -1,49 +1,11 @@
-import type { UserPresence } from "@/components/layout/ChatArea";
+type PresenceState = Record<string, unknown[]>;
 
-interface PresenceEntry {
-  userId?: string;
-  onlineAt?: string;
-}
-
-type PresenceState = Record<
-  string,
-  PresenceEntry[]
->;
-
-export function getRemotePresence(
-  state: PresenceState,
-  currentUserId: string,
-): UserPresence {
-  const hasRemoteUser = Object.entries(state).some(
-    ([userId, entries]) =>
-      userId !== currentUserId &&
-      entries.length > 0,
-  );
-
-  if (hasRemoteUser) {
-    return {
-      status: "online",
-    };
-  }
-
-  return {
-    status: "offline",
-  };
-}
-
-  export function getCurrentUserPresence(
-  state: PresenceState,
-  currentUserId: string,
-): UserPresence {
-  const entries = state[currentUserId];
-
-  if (entries && entries.length > 0) {
-    return {
-      status: "online",
-    };
-  }
-
-  return {
-    status: "offline",
-  };
+/**
+ * User ids with at least one open tab, from a presence state
+ * keyed by user id.
+ */
+export function getOnlineUserIds(state: PresenceState): string[] {
+  return Object.entries(state)
+    .filter(([, entries]) => Array.isArray(entries) && entries.length > 0)
+    .map(([userId]) => userId);
 }

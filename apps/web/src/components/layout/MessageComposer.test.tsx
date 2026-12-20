@@ -12,7 +12,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { MessageComposer } from "./MessageComposer";
+import {
+  detectMentionQuery,
+  filterMentionCandidates,
+  MessageComposer,
+} from "./MessageComposer";
 
 describe("MessageComposer", () => {
   afterEach(() => {
@@ -45,9 +49,10 @@ describe("MessageComposer", () => {
 
     expect(
       fileInput.getAttribute("accept"),
-    ).toBe(
-      "image/jpeg,image/png,image/webp,image/gif",
-    );
+    ).toContain("image/jpeg,image/png,image/webp,image/gif");
+
+    // Documents can be attached too.
+    expect(fileInput.getAttribute("accept")).toContain("application/pdf");
 
     expect(
       fileInput.classList.contains("sr-only"),
@@ -231,4 +236,111 @@ describe("MessageComposer", () => {
   });
 });
 
+});
+
+describe("MessageComposer file attachments", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("sends a PDF with a name/size preview instead of an image preview", async () => {
+    const onSendMessage = vi.fn();
+
+    render(
+      <MessageComposer
+        onSendMessage={onSendMessage}
+        onTypingChange={vi.fn()}
+      />,
+    );
+
+    const pdf = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
+
+    fireEvent.change(screen.getByLabelText("Attach image"), {
+      target: { files: [pdf] },
+    });
+
+    expect(screen.getByText("report.pdf")).toBeTruthy();
+    expect(screen.queryByAltText("Image preview")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(onSendMessage).toHaveBeenCalledWith("", pdf);
+  });
+
+  it("rejects unsupported files", () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => undefined);
+
+    render(
+      <MessageComposer onSendMessage={vi.fn()} onTypingChange={vi.fn()} />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Attach image"), {
+      target: { files: [new File(["<html>"], "page.html", { type: "text/html" })] },
+    });
+
+    expect(alertSpy).toHaveBeenCalledWith("This file type is not supported");
+    expect(screen.queryByText("page.html")).toBeNull();
+
+    alertSpy.mockRestore();
+  });
+});
+
+describe("MessageComposer mentions + voice", () => {
+  afterEach(cleanup);
+
+  const members = [
+    { id: "u1", username: "dara", displayName: "Dara" },
+    { id: "u2", username: "sok", displayName: "Sok Chan" },
+  ];
+
+  it("detects the @query before the cursor", () => {
+    expect(detectMentionQuery("hi @da", 6)).toEqual({ start: 3, query: "da" });
+    expect(detectMentionQuery("@", 1)).toEqual({ start: 0, query: "" });
+    expect(detectMentionQuery("mail@da", 7)).toBeNull();
+  });
+
+  it("filters by username or display name", () => {
+    expect(filterMentionCandidates(members, "cha").map((m) => m.id)).toEqual(["u2"]);
+    expect(filterMentionCandidates(members, "").length).toBe(2);
+  });
+
+  it("suggests members and inserts @username with Enter", () => {
+    const onSendMessage = vi.fn();
+
+    render(
+      <MessageComposer onSendMessage={onSendMessage} mentionCandidates={members} />,
+    );
+
+    const textarea = screen.getByLabelText("Message") as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "hi @so", selectionStart: 6 } });
+
+    expect(screen.getByRole("option", { name: /Sok Chan/ })).toBeTruthy();
+
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    expect(textarea.value).toBe("hi @sok ");
+    expect(onSendMessage).not.toHaveBeenCalled();
+  });
+
+  it("shows the mic button only when there is nothing to send", () => {
+    render(<MessageComposer onSendMessage={vi.fn()} onSendVoice={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Record voice message" })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hey" } });
+
+    expect(screen.queryByRole("button", { name: "Record voice message" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
+  });
+
+  it("reports when voice recording is not supported", async () => {
+    const onError = vi.fn();
+
+    render(<MessageComposer onSendMessage={vi.fn()} onSendVoice={vi.fn()} onError={onError} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Record voice message" }));
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringMatching(/not supported/i)));
+  });
 });

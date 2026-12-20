@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import Image from "next/image";
 
 /* ============================================================
@@ -125,7 +126,7 @@ export function Avatar({
 
       {online && (
         <span
-          aria-label="Online"
+          aria-label={t("Online")}
           className={[
             "absolute bottom-0 right-0",
             "rounded-full",

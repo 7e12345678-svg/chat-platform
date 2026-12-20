@@ -75,6 +75,16 @@ describe("/auth/signup", () => {
   render(<SignupPage />);
 
   await user.type(
+    screen.getByLabelText(/display name/i),
+    "Test User",
+  );
+
+  await user.type(
+    screen.getByLabelText(/username/i),
+    "test_user",
+  );
+
+  await user.type(
     screen.getByLabelText(/email/i),
     "test@example.com",
   );
@@ -105,6 +115,8 @@ describe("/auth/signup", () => {
       body: JSON.stringify({
         email: "test@example.com",
         password: "Password123!",
+        username: "test_user",
+        displayName: "Test User",
       }),
     }),
   );
@@ -148,6 +160,16 @@ describe("/auth/signup", () => {
   });
 
   render(<SignupPage />);
+
+  await user.type(
+    screen.getByLabelText(/display name/i),
+    "Test User",
+  );
+
+  await user.type(
+    screen.getByLabelText(/username/i),
+    "test_user",
+  );
 
   await user.type(
     screen.getByLabelText(/email/i),
@@ -200,6 +222,16 @@ describe("/auth/signup", () => {
   render(<SignupPage />);
 
   await user.type(
+    screen.getByLabelText(/display name/i),
+    "Test User",
+  );
+
+  await user.type(
+    screen.getByLabelText(/username/i),
+    "test_user",
+  );
+
+  await user.type(
     screen.getByLabelText(/email/i),
     "test@example.com",
   );
@@ -240,6 +272,16 @@ describe("/auth/signup", () => {
     .mockReturnValue(fetchPromise);
 
   render(<SignupPage />);
+
+  await user.type(
+    screen.getByLabelText(/display name/i),
+    "Test User",
+  );
+
+  await user.type(
+    screen.getByLabelText(/username/i),
+    "test_user",
+  );
 
   await user.type(
     screen.getByLabelText(/email/i),
@@ -312,6 +354,16 @@ describe("/auth/signup", () => {
   render(<SignupPage />);
 
   await user.type(
+    screen.getByLabelText(/display name/i),
+    "Test User",
+  );
+
+  await user.type(
+    screen.getByLabelText(/username/i),
+    "test_user",
+  );
+
+  await user.type(
     screen.getByLabelText(/email/i),
     "test@example.com",
   );
@@ -371,6 +423,10 @@ describe("/auth/signup", () => {
 
   expect(
     screen.getByText("Password is required"),
+  ).toBeInTheDocument();
+
+  expect(
+    screen.getByText("Display name is required"),
   ).toBeInTheDocument();
 
   expect(fetchMock).not.toHaveBeenCalled();

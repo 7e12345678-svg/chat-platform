@@ -1,4 +1,47 @@
 import type { Message } from "@/components/layout/ChatArea";
+import { readCallInfo } from "@/lib/calls/call-info";
+import { stripFormatting } from "@/lib/chat/format";
+
+/** One-line text for previews, replies and notifications. */
+export function describeMessageForPreview(message: Message): string {
+  if (message.deleted) {
+    return "🚫 Message deleted";
+  }
+
+  if (message.text) {
+    return stripFormatting(message.text);
+  }
+
+  if (message.sticker) {
+    return message.sticker;
+  }
+
+  if (message.gifUrl) {
+    return "GIF";
+  }
+
+  if (message.poll) {
+    return `📊 ${message.poll.question}`;
+  }
+
+  if (message.summary) {
+    return message.summary;
+  }
+
+  if (message.imageUrl) {
+    return "📷 Photo";
+  }
+
+  if (message.file?.voiceDurationMs != null) {
+    return "🎤 Voice message";
+  }
+
+  if (message.file) {
+    return `📎 ${message.file.name}`;
+  }
+
+  return "";
+}
 
 interface RealtimeMessage {
   id: string;
@@ -8,6 +51,38 @@ interface RealtimeMessage {
   image_url?: string | null;
   status: "sent" | "delivered" | "read";
   created_at: string;
+  deleted_at?: string | null;
+  reply_to_id?: string | null;
+  file_path?: string | null;
+  file_name?: string | null;
+  voice_duration_ms?: number | null;
+  forwarded?: boolean | null;
+  pinned_at?: string | null;
+  mentions?: string[] | null;
+  sticker?: string | null;
+  gif_url?: string | null;
+  has_poll?: boolean | null;
+  call_info?: unknown;
+  story_ref?: unknown;
+}
+
+/**
+ * Realtime rows have storage paths, not signed URLs, and no
+ * reply preview: such messages must be re-read from the API.
+ */
+export function needsHydration(message: RealtimeMessage): boolean {
+  return (
+    !message.deleted_at &&
+    Boolean(
+      message.image_url ||
+        message.file_path ||
+        message.reply_to_id ||
+        // Poll data (options, votes) lives in other tables.
+        message.has_poll ||
+        // Story replies need a signed image URL.
+        message.story_ref,
+    )
+  );
 }
 
 export function appendMessage(
@@ -33,8 +108,27 @@ export function upsertMessage(
     return [...messages, message];
   }
 
+  // Merge instead of replace: realtime rows carry no signed
+  // imageUrl or reply data, so keep what is already loaded
+  // (otherwise an image disappears when its status changes).
   return messages.map((item) =>
-    item.id === message.id ? message : item,
+    item.id === message.id
+      ? {
+          ...item,
+          ...message,
+          imageUrl:
+            message.imageUrl !== undefined
+              ? message.imageUrl
+              : item.imageUrl,
+          file:
+            message.file !== undefined ? message.file : item.file,
+          poll: message.poll !== undefined ? message.poll : item.poll,
+          // A deleted message keeps no reply preview.
+          replyTo: message.deleted
+            ? undefined
+            : (message.replyTo ?? item.replyTo),
+        }
+      : item,
   );
 }
 
@@ -53,7 +147,26 @@ export function mapRealtimeMessage(
         ? "me"
         : "other",
 
-    text: message.content ?? "",
+    senderId: message.sender_id,
+
+    // Stickers, GIFs and polls keep only a preview in content.
+    text:
+      message.sticker || message.gif_url || message.has_poll || message.call_info
+        ? ""
+        : (message.content ?? ""),
+
+    sticker: message.sticker ?? null,
+
+    gifUrl: message.gif_url ?? null,
+
+    ...((message.sticker || message.gif_url || message.has_poll || message.call_info) &&
+    message.content
+      ? { summary: message.content }
+      : {}),
+
+    ...(readCallInfo(message.call_info) && !message.deleted_at
+      ? { callInfo: readCallInfo(message.call_info)! }
+      : {}),
 
     time: new Date(
       message.created_at,
@@ -62,6 +175,22 @@ export function mapRealtimeMessage(
       minute: "2-digit",
     }),
 
+    createdAt: message.created_at,
+
     status: message.status,
+
+    deleted: Boolean(message.deleted_at),
+
+    forwarded: Boolean(message.forwarded),
+
+    pinnedAt: message.deleted_at ? null : (message.pinned_at ?? null),
+
+    mentions: message.deleted_at ? [] : (message.mentions ?? []),
+
+    // Deleted messages lose their attachments; otherwise leave
+    // imageUrl/file undefined so upsertMessage keeps them.
+    ...(message.deleted_at
+      ? { text: "", imageUrl: null, file: null, sticker: null, gifUrl: null, poll: null }
+      : {}),
   };
 }
