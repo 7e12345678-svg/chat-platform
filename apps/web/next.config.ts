@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Automatic memoization: a change (typing, presence, a new
+  // message) re-renders only the parts that use it.
+  reactCompiler: true,
   async headers() {
     return [
       {
@@ -17,7 +20,12 @@ const nextConfig: NextConfig = {
         headers: [
           { key: "Content-Type", value: "application/javascript; charset=utf-8" },
           { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
-          { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'" },
+          // The worker's own fetches follow this policy: it loads photos
+          // from Supabase Storage (cache-first), so allow that origin.
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'self'; script-src 'self'; connect-src 'self' https://*.supabase.co",
+          },
         ],
       },
     ];

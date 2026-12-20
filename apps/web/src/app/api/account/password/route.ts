@@ -17,7 +17,8 @@ function jsonError(message: string, status: number) {
  * Body { currentPassword, newPassword }
  */
 export async function POST(request: Request) {
-  const user = await requireUser();
+  // Fresh check: password and account changes never trust a cached session.
+  const user = await requireUser({ fresh: true });
 
   if (!user) {
     return jsonError("Authentication required", 401);

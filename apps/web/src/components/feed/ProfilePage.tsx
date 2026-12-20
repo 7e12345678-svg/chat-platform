@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Bookmark, Clapperboard, FileText, Grid3x3, ImageIcon, MessageCircle, Pencil, Plus, UserCheck, UserPlus, type LucideIcon } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t, tn } from "@/lib/i18n";
@@ -99,11 +100,12 @@ export function ProfilePage({
     which === "saved" ? "feed=saved" : which === "drafts" ? "feed=drafts" : `userId=${profile.id}${which === "reels" ? "&reels=1" : ""}`;
   const tabs: Tab[] = profile.isMe ? ["posts", "reels", "saved", "drafts"] : ["posts", "reels"];
   const tabLabel: Record<Tab, string> = {
-    posts: `▦ ${t("Posts")}`,
-    reels: `🎬 ${t("Reels")}`,
-    saved: `🔖 ${t("Saved")}`,
-    drafts: `📝 ${t("Drafts")}`,
+    posts: t("Posts"),
+    reels: t("Reels"),
+    saved: t("Saved"),
+    drafts: t("Drafts"),
   };
+  const tabIcon: Record<Tab, LucideIcon> = { posts: Grid3x3, reels: Clapperboard, saved: Bookmark, drafts: FileText };
   const unpublished = Boolean(created && (created.isDraft || created.scheduledFor));
 
   return (
@@ -126,16 +128,16 @@ export function ProfilePage({
                   <button
                     type="button"
                     onClick={() => setEditing(true)}
-                    className="rounded-lg bg-(--surface-hover) px-3 py-1.5 text-sm font-medium text-(--text-primary)"
+                    className="flex items-center gap-1.5 rounded-lg bg-(--surface-hover) px-3 py-1.5 text-sm font-medium text-(--text-primary)"
                   >
-                    ✏️ {t("Edit profile")}
+                    <Pencil aria-hidden="true" size={16} /> {t("Edit profile")}
                   </button>
                   <button
                     type="button"
                     onClick={() => onCompose({ pick: true, reel: false })}
-                    className="rounded-lg bg-(--primary) px-3 py-1.5 text-sm font-medium text-white"
+                    className="flex items-center gap-1.5 rounded-lg bg-(--primary) px-3 py-1.5 text-sm font-medium text-white"
                   >
-                    ＋ {t("New post")}
+                    <Plus aria-hidden="true" size={16} /> {t("New post")}
                   </button>
                 </>
               ) : (
@@ -146,19 +148,20 @@ export function ProfilePage({
                     disabled={following}
                     aria-pressed={profile.isFollowing}
                     className={[
-                      "rounded-lg px-4 py-1.5 text-sm font-medium disabled:opacity-60",
+                      "flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-sm font-medium disabled:opacity-60",
                       profile.isFollowing ? "bg-(--surface-hover) text-(--text-primary)" : "bg-(--primary) text-white",
                     ].join(" ")}
                   >
-                    {profile.isFollowing ? `✓ ${t("Following")}` : profile.followsMe ? t("Follow back") : t("Follow")}
+                    {profile.isFollowing ? <UserCheck aria-hidden="true" size={16} /> : <UserPlus aria-hidden="true" size={16} />}
+                    {profile.isFollowing ? t("Following") : profile.followsMe ? t("Follow back") : t("Follow")}
                   </button>
                   {onMessage && (
                     <button
                       type="button"
                       onClick={() => onMessage(profile)}
-                      className="rounded-lg bg-(--surface-hover) px-3 py-1.5 text-sm font-medium text-(--text-primary)"
+                      className="flex items-center gap-1.5 rounded-lg bg-(--surface-hover) px-3 py-1.5 text-sm font-medium text-(--text-primary)"
                     >
-                      💬 {t("Message")}
+                      <MessageCircle aria-hidden="true" size={16} /> {t("Message")}
                     </button>
                   )}
                 </>
@@ -201,10 +204,14 @@ export function ProfilePage({
             aria-selected={tab === item}
             onClick={() => setTab(item)}
             className={[
-              "flex-1 rounded-lg py-2 text-sm font-medium",
+              "flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-medium",
               tab === item ? "bg-(--surface-active) text-(--text-primary)" : "text-(--text-secondary) hover:bg-(--surface-hover)",
             ].join(" ")}
           >
+            {(() => {
+              const Icon = tabIcon[item];
+              return <Icon aria-hidden="true" size={16} />;
+            })()}
             {tabLabel[item]}
           </button>
         ))}
@@ -354,9 +361,9 @@ function EditProfileDialog({
               type="button"
               disabled={busy}
               onClick={() => fileRef.current?.click()}
-              className="rounded-lg bg-(--surface-hover) px-3 py-1.5 text-sm text-(--text-primary)"
+              className="flex items-center gap-1.5 rounded-lg bg-(--surface-hover) px-3 py-1.5 text-sm text-(--text-primary)"
             >
-              🖼️ {profile.coverUrl ? t("Change cover") : t("Add cover")}
+              <ImageIcon aria-hidden="true" size={16} /> {profile.coverUrl ? t("Change cover") : t("Add cover")}
             </button>
             {profile.coverUrl && (
               <button type="button" disabled={busy} onClick={() => void removeCover()} className="rounded-lg px-3 py-1.5 text-sm text-red-400 hover:bg-(--surface-hover)">

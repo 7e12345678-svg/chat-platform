@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { SendHorizontal, X } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -37,6 +38,9 @@ export function PostComments({
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // onError is a fresh function every render: not a reason to reload.
+  const reportError = useEffectEvent((message: string) => onError(message));
+
   useEffect(() => {
     let cancelled = false;
 
@@ -47,15 +51,13 @@ export function PostComments({
         setComments(result.data);
       } else {
         setComments([]);
-        onError(result.message);
+        reportError(result.message);
       }
     });
 
     return () => {
       cancelled = true;
     };
-    // Load once per post; onError is a fresh function every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [postId]);
 
   const startReply = (comment: ApiComment) => {
@@ -174,7 +176,7 @@ export function PostComments({
             aria-label={t("Cancel reply")}
             className="hover:text-(--text-primary)"
           >
-            ✕
+            <X aria-hidden="true" size={14} />
           </button>
         </p>
       )}
@@ -194,9 +196,9 @@ export function PostComments({
           type="submit"
           disabled={!text.trim() || sending}
           aria-label={t("Send comment")}
-          className="rounded-full bg-(--primary) px-3 py-1.5 text-sm text-white disabled:opacity-40"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-(--primary) text-white disabled:opacity-40"
         >
-          ➤
+          <SendHorizontal aria-hidden="true" size={16} />
         </button>
       </form>
     </div>

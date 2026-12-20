@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Camera, Clapperboard, Clock, FileText, Heart, Layers, MessageCircle, Play, X } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import type { ApiPost } from "@/lib/posts-shared";
@@ -57,7 +58,7 @@ export function PostGridPane({
   if (pages.posts.length === 0) {
     return (
       <div className="space-y-3 py-10 text-center">
-        <p className="text-4xl">📷</p>
+        <Camera aria-hidden="true" size={40} className="mx-auto text-(--text-muted)" />
         <p className="text-sm text-(--text-secondary)">{pages.failed ? t("Failed to load posts") : emptyText}</p>
         {pages.failed && (
           <button type="button" onClick={pages.retry} className="rounded-lg bg-(--surface-hover) px-4 py-2 text-sm text-(--text-primary)">
@@ -95,23 +96,30 @@ export function PostGridPane({
                 )}
                 <span className="absolute right-1.5 top-1.5 flex gap-1 text-xs text-white drop-shadow">
                   {post.isReel ? (
-                    <span aria-label={t("Reel")}>🎬</span>
+                    <span aria-label={t("Reel")}><Clapperboard aria-hidden="true" size={16} /></span>
                   ) : (
-                    first?.kind === "video" && <span aria-label={t("Video")}>▶</span>
+                    first?.kind === "video" && <span aria-label={t("Video")}><Play aria-hidden="true" size={16} fill="currentColor" /></span>
                   )}
-                  {post.media.length > 1 && <span aria-label={t("Several photos")}>❐</span>}
+                  {post.media.length > 1 && <span aria-label={t("Several photos")}><Layers aria-hidden="true" size={16} /></span>}
                 </span>
                 {(post.isDraft || post.scheduledFor) && (
-                  <span className="absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1.5 text-[11px] font-medium text-white">
-                    {post.isDraft ? `📝 ${t("Draft")}` : `🕒 ${formatScheduled(post.scheduledFor!)}`}
+                  <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded bg-black/70 px-1.5 text-[11px] font-medium text-white">
+                    {post.isDraft ? <FileText aria-hidden="true" size={11} /> : <Clock aria-hidden="true" size={11} />}
+                    {post.isDraft ? t("Draft") : formatScheduled(post.scheduledFor!)}
                   </span>
                 )}
                 {post.isReel && post.viewCount > 0 && !post.scheduledFor && (
-                  <span className="absolute bottom-1.5 left-1.5 text-xs font-semibold text-white drop-shadow">▶ {formatCount(post.viewCount)}</span>
+                  <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 text-xs font-semibold text-white drop-shadow">
+                    <Play aria-hidden="true" size={12} fill="currentColor" /> {formatCount(post.viewCount)}
+                  </span>
                 )}
                 <span className="absolute inset-0 flex items-center justify-center gap-3 bg-black/40 text-sm font-semibold text-white opacity-0 transition group-hover:opacity-100">
-                  <span>❤️ {formatCount(post.likeCount)}</span>
-                  <span>💬 {formatCount(post.commentCount)}</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Heart aria-hidden="true" size={16} fill="currentColor" /> {formatCount(post.likeCount)}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <MessageCircle aria-hidden="true" size={16} fill="currentColor" /> {formatCount(post.commentCount)}
+                  </span>
                 </span>
               </button>
             </li>
@@ -133,9 +141,9 @@ export function PostGridPane({
               type="button"
               onClick={() => setOpenId(null)}
               aria-label={t("Close")}
-              className="absolute -top-2 right-0 z-10 -translate-y-full rounded-full bg-black/60 px-3 py-1 text-sm text-white"
+              className="absolute -top-2 right-0 z-10 -translate-y-full rounded-full bg-black/60 p-1.5 text-white"
             >
-              ✕
+              <X aria-hidden="true" size={18} />
             </button>
             <PostCard
               post={open}

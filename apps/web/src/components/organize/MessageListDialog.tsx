@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Star, X } from "lucide-react";
 
 import type { MessageHit } from "@/lib/chat/organize";
 import { getLocale, t } from "@/lib/i18n";
@@ -178,7 +179,9 @@ function MessageListDialogContent({
               className="h-10 min-w-0 flex-1 rounded-lg border border-(--border) bg-(--background) px-3 text-sm text-(--text-primary) outline-none focus:border-(--primary)"
             />
           ) : (
-            <h2 className="flex-1 px-1 text-base font-semibold text-(--text-primary)">⭐ {title}</h2>
+            <h2 className="flex flex-1 items-center gap-2 px-1 text-base font-semibold text-(--text-primary)">
+              <Star aria-hidden="true" size={18} className="text-amber-400" fill="currentColor" /> {title}
+            </h2>
           )}
 
           <button
@@ -187,7 +190,7 @@ function MessageListDialogContent({
             onClick={onClose}
             className="rounded-md p-2 text-(--text-secondary) hover:bg-(--surface-hover)"
           >
-            ✕
+            <X aria-hidden="true" size={18} />
           </button>
         </div>
 
@@ -247,7 +250,7 @@ function MessageListDialogContent({
                     }}
                     className="m-2 rounded-md p-1.5 text-sm text-amber-400 opacity-60 hover:bg-(--surface) hover:opacity-100"
                   >
-                    ★
+                    <Star aria-hidden="true" size={16} fill="currentColor" />
                   </button>
                 )}
               </div>

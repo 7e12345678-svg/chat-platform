@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ChartBar, Check } from "lucide-react";
 
 import type { ApiPoll } from "@/lib/chat/rich";
 import { t, tn } from "@/lib/i18n";
@@ -64,7 +65,10 @@ export function PollCard({
   return (
     <div className="min-w-[220px] max-w-[320px] space-y-2" aria-label={`Poll: ${poll.question}`}>
       <div>
-        <p className="text-sm font-semibold break-words">📊 {poll.question}</p>
+        <p className="text-sm font-semibold break-words">
+          <ChartBar aria-hidden="true" size={14} className="mr-1 inline align-[-2px]" />
+          {poll.question}
+        </p>
         <p className={`text-[11px] ${muted}`}>
           {poll.closed ? `${t("Closed")} · ` : ""}
           {poll.allowMultiple ? t("Choose one or more") : t("Choose one")}
@@ -109,7 +113,7 @@ export function PollCard({
                       isMine ? "border-white/70" : "border-(--text-muted)",
                     ].join(" ")}
                   >
-                    {chosen ? "✓" : ""}
+                    {chosen && <Check aria-hidden="true" size={12} strokeWidth={3} />}
                   </span>
                   <span className="min-w-0 flex-1 break-words">{option.text}</span>
                   {showResults && (

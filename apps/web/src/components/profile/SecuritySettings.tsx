@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ShieldCheck } from "lucide-react";
 
 import { describeUserAgent, type ApiSession } from "@/lib/auth/sessions";
 import { getLocale, t } from "@/lib/i18n";
@@ -123,7 +124,11 @@ function TwoFactorSection() {
         <h3 className="text-xs font-semibold uppercase tracking-wider text-(--text-muted)">
           {t("Two-factor login")}
         </h3>
-        {state === "on" && <span className="text-xs font-medium text-(--success)">✓ {t("On")}</span>}
+        {state === "on" && (
+          <span className="flex items-center gap-1 text-xs font-medium text-(--success)">
+            <ShieldCheck aria-hidden="true" size={14} /> {t("On")}
+          </span>
+        )}
       </div>
 
       {state === "loading" && <p className="text-sm text-(--text-muted)">{t("Loading...")}</p>}

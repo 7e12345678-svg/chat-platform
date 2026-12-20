@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth/requireUser";
+import { readFileStart, sniffMediaKind } from "@/lib/posts";
 import { rateLimitResponse } from "@/lib/rate-limit";
 import {
   deleteExpiredStories,
   IMAGE_EXTENSIONS,
+  isOwnStoryVideoPath,
   loadStoryFeed,
   MAX_STORY_IMAGE_BYTES,
   sniffImageType,
@@ -12,6 +14,7 @@ import {
   STORY_SELECT,
   StoryCaptionSchema,
   TextStorySchema,
+  VideoStorySchema,
 } from "@/lib/stories";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
@@ -52,6 +55,9 @@ export async function GET() {
  * ============================================================
  *
  * JSON      { text, background? }      → text story
+ * JSON      { kind: "video", path, durationMs, caption? }
+ *                                      → video story (uploaded first
+ *                                        via POST /api/stories/upload)
  * multipart file=<image>, caption?     → photo story (≤ 10 MB)
  */
 export async function POST(request: Request) {
@@ -125,13 +131,47 @@ export async function POST(request: Request) {
 
     insert = { kind: "image", image_path: uploadedPath, text: caption.data || null };
   } else {
-    const parsed = TextStorySchema.safeParse(await request.json().catch(() => null));
+    const body = await request.json().catch(() => null);
 
-    if (!parsed.success) {
-      return jsonError(parsed.error.issues[0]?.message ?? "Invalid story", 400);
+    if (body && typeof body === "object" && (body as { kind?: unknown }).kind === "video") {
+      const video = VideoStorySchema.safeParse(body);
+
+      if (!video.success) {
+        return jsonError(video.error.issues[0]?.message ?? "Invalid story", 400);
+      }
+
+      if (!isOwnStoryVideoPath(video.data.path, user.id)) {
+        return jsonError("Invalid video", 400);
+      }
+
+      // The upload finished and really is a video.
+      const start = await readFileStart(supabase, video.data.path, STORY_BUCKET);
+
+      if (!start) {
+        return jsonError("The upload did not finish. Try again.", 400);
+      }
+
+      if (sniffMediaKind(start) !== "video") {
+        await supabase.storage.from(STORY_BUCKET).remove([video.data.path]);
+        return jsonError("Unsupported video", 400);
+      }
+
+      uploadedPath = video.data.path;
+      insert = {
+        kind: "video",
+        image_path: video.data.path,
+        text: video.data.caption || null,
+        duration_ms: video.data.durationMs,
+      };
+    } else {
+      const parsed = TextStorySchema.safeParse(body);
+
+      if (!parsed.success) {
+        return jsonError(parsed.error.issues[0]?.message ?? "Invalid story", 400);
+      }
+
+      insert = { kind: "text", text: parsed.data.text, background: parsed.data.background };
     }
-
-    insert = { kind: "text", text: parsed.data.text, background: parsed.data.background };
   }
 
   const { data, error } = await supabase

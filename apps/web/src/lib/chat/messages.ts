@@ -102,6 +102,14 @@ export function appendMessage(
   return [...messages, message];
 }
 
+/** Prefix of messages shown before the server saved them. */
+export const LOCAL_MESSAGE_PREFIX = "local-";
+
+/** Shown right away while sending, or failed to send. */
+export function isPendingMessage(message: Pick<Message, "id">): boolean {
+  return message.id.startsWith(LOCAL_MESSAGE_PREFIX);
+}
+
 export function upsertMessage(
   messages: Message[],
   message: Message,
@@ -111,6 +119,22 @@ export function upsertMessage(
   );
 
   if (existingIndex === -1) {
+    // My saved message arrived (realtime can beat the POST
+    // response): it takes the place of its "sending" copy.
+    if (message.sender === "me" && !isPendingMessage(message)) {
+      const pendingIndex = messages.findIndex(
+        (item) =>
+          isPendingMessage(item) &&
+          item.status === "sending" &&
+          item.text === message.text &&
+          Boolean(item.imageUrl || item.file) === Boolean(message.imageUrl || message.file),
+      );
+
+      if (pendingIndex !== -1) {
+        return messages.map((item, index) => (index === pendingIndex ? message : item));
+      }
+    }
+
     return [...messages, message];
   }
 

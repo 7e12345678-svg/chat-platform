@@ -295,21 +295,6 @@ export async function toApiMessages(
     ),
   ];
 
-  if (missingReplyIds.length > 0) {
-    const { data, error } = await supabase
-      .from("messages")
-      .select(MESSAGE_SELECT)
-      .in("id", missingReplyIds);
-
-    if (error) {
-      console.error("Failed to load replied messages:", error);
-    } else {
-      for (const row of (data ?? []) as MessageRow[]) {
-        byId.set(row.id, row);
-      }
-    }
-  }
-
   const visible = rows.filter((row) => !row.deleted_at);
 
   const storyRefs = new Map<string, StoryRef>();
@@ -319,7 +304,11 @@ export async function toApiMessages(
     if (ref) storyRefs.set(row.id, ref);
   }
 
-  const [imageUrls, fileUrls, polls] = await Promise.all([
+  // Independent lookups: all in one round trip.
+  const [replyResult, imageUrls, fileUrls, polls, liveStories] = await Promise.all([
+    missingReplyIds.length > 0
+      ? supabase.from("messages").select(MESSAGE_SELECT).in("id", missingReplyIds)
+      : null,
     signPaths(
       supabase,
       IMAGE_BUCKET,
@@ -336,9 +325,16 @@ export async function toApiMessages(
       visible.filter((row) => row.has_poll).map((row) => row.id),
       viewerId,
     ),
+    loadLiveStoryImages(supabase, [...storyRefs.values()]),
   ]);
 
-  const liveStories = await loadLiveStoryImages(supabase, [...storyRefs.values()]);
+  if (replyResult?.error) {
+    console.error("Failed to load replied messages:", replyResult.error);
+  } else {
+    for (const row of (replyResult?.data ?? []) as MessageRow[]) {
+      byId.set(row.id, row);
+    }
+  }
 
   return rows.map((row): ApiMessage => {
     const deleted = Boolean(row.deleted_at);

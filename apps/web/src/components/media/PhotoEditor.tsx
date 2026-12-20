@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Crop, Highlighter, Palette, RotateCw, SlidersHorizontal, Type, type LucideIcon } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import {
@@ -209,16 +210,21 @@ export function PhotoEditor({ file, initialAspect = "original", onCancel, onDone
     box.width / Math.max(1, box.height) > ratio ? [box.height * ratio, box.height] : [box.width, box.width / ratio];
   const steps = editSteps(preset, adjust);
 
-  // Draw the crop into the preview canvas.
+  // Draw the crop into the preview canvas (redrawn only when a number changes).
+  const cropX = rect?.x ?? 0;
+  const cropY = rect?.y ?? 0;
+  const cropWidth = rect?.width ?? 0;
+  const cropHeight = rect?.height ?? 0;
+
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !source || !rect || frameWidth < 1) return;
+    if (!canvas || !source || cropWidth <= 0 || cropHeight <= 0 || frameWidth < 1) return;
 
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(frameWidth * dpr);
     canvas.height = Math.round(frameHeight * dpr);
-    canvas.getContext("2d")?.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
-  }, [source, rect?.x, rect?.y, rect?.width, rect?.height, frameWidth, frameHeight]); // eslint-disable-line react-hooks/exhaustive-deps
+    canvas.getContext("2d")?.drawImage(source, cropX, cropY, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+  }, [source, cropX, cropY, cropWidth, cropHeight, frameWidth, frameHeight]);
 
   const resetCrop = (canvas: HTMLCanvasElement) => setCrop({ zoom: 1, cx: canvas.width / 2, cy: canvas.height / 2 });
 
@@ -265,16 +271,16 @@ export function PhotoEditor({ file, initialAspect = "original", onCancel, onDone
     onDone(new File([blob], name, { type: "image/jpeg", lastModified: Date.now() }));
   };
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "crop", label: `✂️ ${t("Crop")}` },
-    { id: "filters", label: `🎨 ${t("Filters")}` },
-    { id: "adjust", label: `☀️ ${t("Adjust")}` },
-    { id: "text", label: `🔤 ${t("Text")}` },
+  const tabs: { id: Tab; label: string; Icon: LucideIcon }[] = [
+    { id: "crop", label: t("Crop"), Icon: Crop },
+    { id: "filters", label: t("Filters"), Icon: Palette },
+    { id: "adjust", label: t("Adjust"), Icon: SlidersHorizontal },
+    { id: "text", label: t("Text"), Icon: Type },
   ];
 
   const chip = (active: boolean) =>
     [
-      "shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium",
+      "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium",
       active ? "bg-(--primary) text-white" : "bg-white/10 text-white hover:bg-white/20",
     ].join(" ");
 
@@ -391,7 +397,7 @@ export function PhotoEditor({ file, initialAspect = "original", onCancel, onDone
                   }}
                   className={chip(false)}
                 >
-                  ↻ {t("Rotate")}
+                  <RotateCw aria-hidden="true" size={14} /> {t("Rotate")}
                 </button>
               </div>
               <label className="flex items-center gap-3 text-xs text-white/80">
@@ -510,7 +516,7 @@ export function PhotoEditor({ file, initialAspect = "original", onCancel, onDone
                   onClick={() => setOverlay({ ...overlay, background: !overlay.background })}
                   className={chip(overlay.background)}
                 >
-                  ▣ {t("Background")}
+                  <Highlighter aria-hidden="true" size={14} /> {t("Background")}
                 </button>
               </div>
             </div>
@@ -525,8 +531,12 @@ export function PhotoEditor({ file, initialAspect = "original", onCancel, onDone
               role="tab"
               aria-selected={tab === item.id}
               onClick={() => setTab(item.id)}
-              className={["rounded-lg px-3 py-1.5 text-xs font-medium", tab === item.id ? "text-(--primary)" : "text-white/70"].join(" ")}
+              className={[
+                "flex flex-col items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium",
+                tab === item.id ? "text-(--primary)" : "text-white/70",
+              ].join(" ")}
             >
+              <item.Icon aria-hidden="true" size={20} />
               {item.label}
             </button>
           ))}

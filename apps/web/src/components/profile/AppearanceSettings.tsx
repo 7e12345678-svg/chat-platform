@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
 import { changeLocale, getLocale, LOCALES, type Locale } from "@/lib/i18n";
 import { t } from "@/lib/i18n";
@@ -13,10 +14,10 @@ import {
   type ThemeSettings,
 } from "@/lib/theme";
 
-const MODES: { id: ThemeMode; label: string; icon: string }[] = [
-  { id: "dark", label: "Dark", icon: "🌙" },
-  { id: "light", label: "Light", icon: "☀️" },
-  { id: "system", label: "System", icon: "💻" },
+const MODES: { id: ThemeMode; label: string; Icon: LucideIcon }[] = [
+  { id: "dark", label: "Dark", Icon: Moon },
+  { id: "light", label: "Light", Icon: Sun },
+  { id: "system", label: "System", Icon: Monitor },
 ];
 
 const SIZES: { id: FontSize; label: string }[] = [
@@ -27,7 +28,7 @@ const SIZES: { id: FontSize; label: string }[] = [
 
 const segmentClass = (active: boolean) =>
   [
-    "flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+    "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
     active ? "bg-(--primary) text-white" : "text-(--text-secondary) hover:bg-(--surface-hover)",
   ].join(" ");
 
@@ -58,7 +59,7 @@ export function AppearanceSettings() {
               onClick={() => update({ mode: mode.id })}
               className={segmentClass(settings.mode === mode.id)}
             >
-              {mode.icon} {t(mode.label)}
+              <mode.Icon aria-hidden="true" size={14} /> {t(mode.label)}
             </button>
           ))}
         </div>

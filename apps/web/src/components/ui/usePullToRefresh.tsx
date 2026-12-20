@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { RefreshCw } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 
@@ -102,10 +103,10 @@ export function usePullToRefresh<T extends HTMLElement>(
         style={{ height: refreshing ? PULL_THRESHOLD * 0.75 : pull }}
       >
         <span
-          className={["flex h-8 w-8 items-center justify-center rounded-full bg-(--surface-hover) text-lg", refreshing ? "animate-spin" : ""].join(" ")}
+          className={["flex h-8 w-8 items-center justify-center rounded-full bg-(--surface-hover)", refreshing ? "animate-spin" : ""].join(" ")}
           style={refreshing ? undefined : { transform: `rotate(${pull * 3}deg)`, opacity: Math.min(1, pull / PULL_THRESHOLD) }}
         >
-          ↻
+          <RefreshCw aria-hidden="true" size={18} />
         </span>
       </div>
     ) : null;

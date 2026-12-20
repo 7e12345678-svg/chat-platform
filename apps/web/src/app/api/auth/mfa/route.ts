@@ -6,6 +6,7 @@ import {
   readSessionClaims,
   verifiedTotpFactorId,
 } from "@/lib/auth/mfa";
+import { forgetCheckedSessions } from "@/lib/auth/requireUser";
 import { rateLimitResponse } from "@/lib/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -149,8 +150,10 @@ export async function POST(request: Request) {
       return jsonError("Could not turn off two-factor login", 500);
     }
 
+    forgetCheckedSessions(user.id);
     return NextResponse.json({ success: true, data: { enabled: false } });
   }
 
+  forgetCheckedSessions(user.id);
   return NextResponse.json({ success: true, data: { enabled: true, verified: true } });
 }

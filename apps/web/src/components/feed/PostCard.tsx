@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Bookmark, BookmarkMinus, BookmarkPlus, Clapperboard, Ellipsis, Flag, Globe, Heart, MessageCircle, Pencil, Send, Trash2, Users } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -145,13 +146,18 @@ export function PostCard({
             <time dateTime={post.createdAt} title={new Date(post.createdAt).toLocaleString()}>
               {formatPostTime(post.createdAt)}
             </time>
-            {post.isReel && <span>· 🎬 {t("Reel")}</span>}
+            {post.isReel && (
+              <span className="inline-flex items-center gap-1">
+                · <Clapperboard aria-hidden="true" size={12} /> {t("Reel")}
+              </span>
+            )}
             {post.editedAt && <span>· {t("edited")}</span>}
             <span
               aria-label={post.visibility === "public" ? t("Public") : t("Friends")}
               title={post.visibility === "public" ? t("Public") : t("Friends")}
+              className="inline-flex items-center gap-1"
             >
-              · {post.visibility === "public" ? "🌍" : "👥"}
+              · {post.visibility === "public" ? <Globe aria-hidden="true" size={12} /> : <Users aria-hidden="true" size={12} />}
             </span>
           </p>
         </div>
@@ -164,7 +170,7 @@ export function PostCard({
             aria-expanded={menuOpen}
             className="flex h-8 w-8 items-center justify-center rounded-full text-(--text-muted) hover:bg-(--surface-hover)"
           >
-            ⋯
+            <Ellipsis aria-hidden="true" size={20} />
           </button>
           {menuOpen && (
             <div role="menu" className="absolute right-0 top-9 z-20 w-48 rounded-xl border border-(--border) bg-(--surface) p-1 shadow-xl">
@@ -177,7 +183,8 @@ export function PostCard({
                 }}
                 className={menuItemClass}
               >
-                {post.saved ? `🔖 ${t("Unsave post")}` : `🔖 ${t("Save post")}`}
+                {post.saved ? <BookmarkMinus aria-hidden="true" size={16} /> : <BookmarkPlus aria-hidden="true" size={16} />}
+                {post.saved ? t("Unsave post") : t("Save post")}
               </button>
               {post.isMine ? (
                 <>
@@ -192,7 +199,7 @@ export function PostCard({
                     }}
                     className={menuItemClass}
                   >
-                    ✏️ {t("Edit post")}
+                    <Pencil aria-hidden="true" size={16} /> {t("Edit post")}
                   </button>
                   <button
                     type="button"
@@ -200,7 +207,7 @@ export function PostCard({
                     onClick={() => void remove()}
                     className={`${menuItemClass} text-red-400`}
                   >
-                    🗑️ {t("Delete post")}
+                    <Trash2 aria-hidden="true" size={16} /> {t("Delete post")}
                   </button>
                 </>
               ) : (
@@ -213,7 +220,7 @@ export function PostCard({
                   }}
                   className={`${menuItemClass} text-red-400`}
                 >
-                  🚩 {t("Report post")}
+                  <Flag aria-hidden="true" size={16} /> {t("Report post")}
                 </button>
               )}
             </div>
@@ -240,8 +247,8 @@ export function PostCard({
               aria-label={t("Who can see this")}
               className="rounded-md border border-(--border) bg-(--background) px-2 py-1 text-xs text-(--text-secondary)"
             >
-              <option value="friends">👥 {t("Friends")}</option>
-              <option value="public">🌍 {t("Public")}</option>
+              <option value="friends">{t("Friends")}</option>
+              <option value="public">{t("Public")}</option>
             </select>
             <button
               type="button"
@@ -283,8 +290,8 @@ export function PostCard({
         <div className="relative">
           <MediaCarousel media={post.media} onDoubleClick={likeFromPhoto} onPlay={() => recordView(post)} />
           {heart && (
-            <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex animate-ping items-center justify-center text-7xl">
-              ❤️
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex animate-ping items-center justify-center text-white drop-shadow-lg">
+              <Heart aria-hidden="true" size={96} fill="currentColor" />
             </span>
           )}
         </div>
@@ -320,7 +327,7 @@ export function PostCard({
             aria-expanded={commentsOpen}
             className="flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium text-(--text-secondary) hover:bg-(--surface-hover)"
           >
-            💬 {t("Comment")}
+            <MessageCircle aria-hidden="true" size={18} /> {t("Comment")}
           </button>
           {sharePost && (
             <button
@@ -328,7 +335,7 @@ export function PostCard({
               onClick={() => sharePost(post)}
               className="flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium text-(--text-secondary) hover:bg-(--surface-hover)"
             >
-              ↗ {t("Share")}
+              <Send aria-hidden="true" size={18} /> {t("Share")}
             </button>
           )}
           <button
@@ -337,9 +344,9 @@ export function PostCard({
             aria-pressed={post.saved}
             aria-label={post.saved ? t("Unsave post") : t("Save post")}
             title={post.saved ? t("Unsave post") : t("Save post")}
-            className="rounded-lg px-3 text-lg text-(--text-secondary) hover:bg-(--surface-hover)"
+            className="rounded-lg px-3 text-(--text-secondary) hover:bg-(--surface-hover)"
           >
-            {post.saved ? "🔖" : "📑"}
+            <Bookmark aria-hidden="true" size={20} fill={post.saved ? "currentColor" : "none"} />
           </button>
         </div>
       </div>
