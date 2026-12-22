@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import webpush from "web-push";
+import { sendNotification, setVapidDetails } from "web-push";
 
 import { runAfterResponse } from "@/lib/background";
 import { getBlockedUserIds } from "@/lib/chat/blocks";
@@ -76,7 +76,7 @@ function ensureConfigured(): boolean {
   }
 
   try {
-    webpush.setVapidDetails(subject, publicKey, privateKey);
+    setVapidDetails(subject, publicKey, privateKey);
     configured = true;
   } catch (error) {
     console.error("Invalid VAPID configuration:", error);
@@ -119,7 +119,7 @@ export async function sendPushToUsers(
   await Promise.all(
     ((data ?? []) as SubscriptionRow[]).map(async (row) => {
       try {
-        await webpush.sendNotification(
+        await sendNotification(
           { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
           body,
           { TTL: payload.kind === "call" ? 60 : 60 * 60 * 24, urgency: "high", timeout: 5000 },

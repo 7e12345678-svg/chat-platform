@@ -5,9 +5,8 @@ import { createFakeSupabase, type FakeQuery } from "@/test/fakeSupabase";
 
 const mockSend = vi.hoisted(() => vi.fn());
 
-vi.mock("web-push", () => ({
-  default: { setVapidDetails: vi.fn(), sendNotification: mockSend },
-}));
+// Same shape as the real package: web-push 4 has named exports and no default export.
+vi.mock("web-push", () => ({ setVapidDetails: vi.fn(), sendNotification: mockSend }));
 
 const ENV = {
   NEXT_PUBLIC_VAPID_PUBLIC_KEY: "test-public",
@@ -131,5 +130,14 @@ describe("notifyNewMessage", () => {
         expect.objectContaining({ title: "Ana mentioned you in Team" }),
       ]),
     );
+  });
+});
+
+describe("web-push package", () => {
+  it("still has the named exports the mock above stands in for", async () => {
+    const { sendNotification, setVapidDetails } = await vi.importActual<typeof import("web-push")>("web-push");
+
+    expect(typeof setVapidDetails).toBe("function");
+    expect(typeof sendNotification).toBe("function");
   });
 });
