@@ -22,16 +22,7 @@ const channel = {
 
 const onMock = channel.on;
 
-onMock.mockImplementation(
-  (
-    _event: string,
-    _config: object,
-    _callback: (payload: {
-      eventType: string;
-      new: Record<string, unknown>;
-    }) => void,
-  ) => channel,
-);
+onMock.mockImplementation(() => channel);
 
 const channelMock = vi.fn(() => channel);
 

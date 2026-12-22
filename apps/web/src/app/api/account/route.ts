@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { deleteAccountData, hasPassword, signedInRecently, signInMethods, verifyPassword } from "@/lib/account";
 import { requireUser } from "@/lib/auth/requireUser";
-import { rateLimitResponse } from "@/lib/rate-limit";
+import { sharedRateLimitResponse } from "@/lib/rate-limit";
 import {
   createSupabaseAdminClient,
   createSupabaseServerClient,
@@ -49,7 +49,8 @@ export async function DELETE(request: Request) {
     return jsonError("Authentication required", 401);
   }
 
-  const limited = rateLimitResponse("password", user.id);
+  // Shared by all servers: guards the password check.
+  const limited = await sharedRateLimitResponse("password", user.id);
 
   if (limited) {
     return limited;

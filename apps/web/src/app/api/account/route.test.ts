@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPANION_ID } from "@/lib/companion/shared";
 import { getDirectKey } from "@/lib/profiles/profile";
 import { resetRateLimits } from "@/lib/rate-limit";
+import { resetFakeSharedRateLimit } from "@/test/fakeSharedRateLimit";
 import { createFakeSupabase, type FakeQuery } from "@/test/fakeSupabase";
 
 const mockRequireUser = vi.hoisted(() => vi.fn());
@@ -14,6 +15,9 @@ const mockDeleteUser = vi.hoisted(() => vi.fn());
 const mockSignOut = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/requireUser", () => ({ requireUser: mockRequireUser }));
+vi.mock("@/lib/rate-limit-store", async () => ({
+  hitSharedRateLimit: (await import("@/test/fakeSharedRateLimit")).fakeHitSharedRateLimit,
+}));
 
 vi.mock("@/lib/account", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/account")>()),
@@ -43,6 +47,7 @@ const request = (method: string, body: unknown) =>
 beforeEach(() => {
   vi.clearAllMocks();
   resetRateLimits();
+  resetFakeSharedRateLimit();
   mockRequireUser.mockResolvedValue(ME);
   mockVerifyPassword.mockResolvedValue(true);
   mockUpdateUser.mockResolvedValue({ error: null });
@@ -93,9 +98,32 @@ describe("POST /api/account/password", () => {
     }
     expect(statuses.at(-1)).toBe(429);
   });
+
+  it("keeps limiting password guesses when they land on other servers", async () => {
+    mockVerifyPassword.mockResolvedValue(false);
+    const attempt = () => POST(request("POST", { currentPassword: "x-pass-1", newPassword: "new-password-1" }));
+
+    for (let i = 0; i < 5; i += 1) await attempt();
+
+    resetRateLimits(); // the next guess reaches a fresh server
+    expect((await attempt()).status).toBe(429);
+    expect(mockVerifyPassword).toHaveBeenCalledTimes(5);
+  });
 });
 
 describe("DELETE /api/account", () => {
+  it("keeps limiting password guesses when they land on other servers", async () => {
+    mockVerifyPassword.mockResolvedValue(false);
+    const attempt = () => DELETE(request("DELETE", { password: "wrong-pass", confirm: "DELETE" }));
+
+    for (let i = 0; i < 5; i += 1) await attempt();
+
+    resetRateLimits();
+    expect((await attempt()).status).toBe(429);
+    expect(mockVerifyPassword).toHaveBeenCalledTimes(5);
+    expect(mockDeleteUser).not.toHaveBeenCalled();
+  });
+
   it("requires typing DELETE", async () => {
     const response = await DELETE(request("DELETE", { password: "pass-1234", confirm: "delete" }));
     expect(response.status).toBe(400);

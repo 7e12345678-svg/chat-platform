@@ -18,13 +18,6 @@ describe("POST /api/auth/logout", () => {
       error: null,
     });
 
-    const request = new Request(
-      "http://localhost:3000/api/auth/logout",
-      {
-        method: "POST",
-      },
-    );
-
     const response = await POST();
 
     expect(response.status).toBe(200);

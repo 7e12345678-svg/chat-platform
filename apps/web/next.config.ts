@@ -1,13 +1,28 @@
+import path from "node:path";
+
 import type { NextConfig } from "next";
 
-import { securityHeaders } from "./src/lib/security-headers";
+// With the file extension: Node loads this config natively (ESM).
+import { securityHeaders } from "./src/lib/security-headers.ts";
 
 const isProduction = process.env.NODE_ENV === "production";
+
+// This app's folder. Next loads this file as native ESM (no
+// __dirname there; it runs from the app's folder) or, on older
+// Node, as CommonJS (where __dirname is set and import.meta would
+// not parse).
+const appDir = typeof __dirname === "string" ? __dirname : process.cwd();
 
 const nextConfig: NextConfig = {
   // Automatic memoization: a change (typing, presence, a new
   // message) re-renders only the parts that use it.
   reactCompiler: true,
+  // The monorepo root (pnpm-lock.yaml, pnpm-workspace.yaml). Next
+  // finds it on its own; naming it stops a warning when another
+  // pnpm workspace sits above the repository on a computer.
+  turbopack: {
+    root: path.resolve(appDir, "../.."),
+  },
   async headers() {
     return [
       {

@@ -1,11 +1,19 @@
 import { NextResponse } from "next/server";
 
+import { hitSharedRateLimit } from "@/lib/rate-limit-store";
+
 /* ============================================================
- * RATE LIMITS (in memory, per server process)
+ * RATE LIMITS
  *
- * Sliding window per key (usually "<action>:<userId>"). Good
- * enough for one server; with several instances, move this to
- * a shared store such as Redis so limits are global.
+ * Sliding window per key (usually "<action>:<userId>").
+ *
+ * - checkRateLimit / rateLimitResponse: this server's memory
+ *   only. Fast; for busy actions (messages, call signals).
+ * - checkSharedRateLimit / sharedRateLimitResponse: memory
+ *   first, then the database counter every server shares
+ *   (rate-limit-store.ts). For limits that must hold across
+ *   all of Vercel's servers: password and code guessing, SMS
+ *   codes and the AI chat (they cost money).
  * ============================================================ */
 
 export interface RateLimitRule {
@@ -88,14 +96,7 @@ export function checkRateLimit(
   return 0;
 }
 
-/** 429 response, or null when the request may go ahead. */
-export function rateLimitResponse(name: RateLimitName, subject: string) {
-  const retryAfter = checkRateLimit(name, subject);
-
-  if (!retryAfter) {
-    return null;
-  }
-
+function tooManyRequests(retryAfter: number) {
   return NextResponse.json(
     {
       success: false,
@@ -103,6 +104,40 @@ export function rateLimitResponse(name: RateLimitName, subject: string) {
     },
     { status: 429, headers: { "Retry-After": String(retryAfter) } },
   );
+}
+
+/** 429 response, or null when the request may go ahead. */
+export function rateLimitResponse(name: RateLimitName, subject: string) {
+  const retryAfter = checkRateLimit(name, subject);
+
+  return retryAfter ? tooManyRequests(retryAfter) : null;
+}
+
+/**
+ * Like checkRateLimit, but the limit holds across all servers.
+ *
+ * This server's memory answers first (no database trip once it
+ * alone has seen too many). If the shared counter can't answer,
+ * the memory answer stands, as before the counter existed.
+ */
+export async function checkSharedRateLimit(name: RateLimitName, subject: string): Promise<number> {
+  const local = checkRateLimit(name, subject);
+
+  if (local) {
+    return local;
+  }
+
+  const rule: RateLimitRule = RATE_LIMITS[name];
+  const shared = await hitSharedRateLimit(`${name}:${subject}`, rule.limit, rule.windowMs);
+
+  return shared ?? 0;
+}
+
+/** 429 response, or null: the limit holds across all servers. */
+export async function sharedRateLimitResponse(name: RateLimitName, subject: string) {
+  const retryAfter = await checkSharedRateLimit(name, subject);
+
+  return retryAfter ? tooManyRequests(retryAfter) : null;
 }
 
 /** For tests. */

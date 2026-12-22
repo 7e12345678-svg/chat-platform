@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/auth/requireUser";
 import { loadConversationSummaries } from "@/lib/chat/conversations";
 import { companionReady } from "@/lib/companion/config";
 import { startCompanionChat } from "@/lib/companion/start";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
 function jsonError(message: string, status: number) {
@@ -41,7 +41,8 @@ export async function POST(request: Request) {
   }
 
   // Deleting a chat also deletes the count of today's messages.
-  if (checkRateLimit("companionStart", user.id)) {
+  // Shared by all servers: every AI chat costs money.
+  if (await checkSharedRateLimit("companionStart", user.id)) {
     return jsonError("You opened this chat too many times today. Please try again tomorrow.", 429);
   }
 

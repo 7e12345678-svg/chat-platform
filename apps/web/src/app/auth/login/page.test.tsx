@@ -271,8 +271,6 @@ describe("/auth/login", () => {
 });
 
   it("requires email and password before submitting", async () => {
-  const user = userEvent.setup();
-
   const fetchMock = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValue(

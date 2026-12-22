@@ -5,6 +5,7 @@ import { COMPANION_AVATAR, COMPANION_ID, COMPANION_NAME, COMPANION_USERNAME } fr
 import { GREETING } from "@/lib/companion/texts";
 import { getDirectKey } from "@/lib/profiles/profile";
 import { resetRateLimits } from "@/lib/rate-limit";
+import { resetFakeSharedRateLimit } from "@/test/fakeSharedRateLimit";
 import { createFakeSupabase, filterValue, type FakeQuery } from "@/test/fakeSupabase";
 
 const mockRequireUser = vi.hoisted(() => vi.fn());
@@ -12,6 +13,9 @@ const mockAdminClient = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/requireUser", () => ({ requireUser: mockRequireUser }));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseAdminClient: mockAdminClient }));
+vi.mock("@/lib/rate-limit-store", async () => ({
+  hitSharedRateLimit: (await import("@/test/fakeSharedRateLimit")).fakeHitSharedRateLimit,
+}));
 
 import { POST } from "./route";
 
@@ -82,6 +86,7 @@ const inserted = (calls: FakeQuery[], table: string) =>
 beforeEach(() => {
   vi.clearAllMocks();
   resetRateLimits();
+  resetFakeSharedRateLimit();
   vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
   mockRequireUser.mockResolvedValue({ id: ME });
 });
@@ -184,6 +189,15 @@ describe("POST /api/companion", () => {
     for (let attempt = 0; attempt < 6; attempt += 1) statuses.push((await start({ adult: true, language: "en" })).status);
 
     expect(statuses).toEqual([201, 201, 201, 201, 201, 429]);
+  });
+
+  it("can't be started over and over by landing on other servers", async () => {
+    useDatabase({ account: true });
+
+    for (let attempt = 0; attempt < 5; attempt += 1) await start({ adult: true, language: "en" });
+
+    resetRateLimits(); // the next request reaches a fresh server
+    expect((await start({ adult: true, language: "en" })).status).toBe(429);
   });
 
   it("says so when the account can't be made", async () => {

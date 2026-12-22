@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { hasVerifiedFactor } from "@/lib/auth/mfa";
 import { maskPhone, normalizePhone, PHONE_CODE_PATTERN } from "@/lib/auth/phone";
-import { rateLimitResponse } from "@/lib/rate-limit";
+import { sharedRateLimitResponse } from "@/lib/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 /* ============================================================
@@ -37,8 +37,10 @@ export async function POST(request: Request) {
 
   if (body?.action === "send") {
     // Per number and per network, so no one can text many numbers.
+    // Shared by all servers: every SMS costs money.
     const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    const limited = rateLimitResponse("phoneCodeIp", ip) ?? rateLimitResponse("phoneCode", phone);
+    const limited =
+      (await sharedRateLimitResponse("phoneCodeIp", ip)) ?? (await sharedRateLimitResponse("phoneCode", phone));
 
     if (limited) {
       return limited;
@@ -66,7 +68,7 @@ export async function POST(request: Request) {
       return jsonError("Enter the 6-digit code", 400);
     }
 
-    const limited = rateLimitResponse("phoneVerify", phone);
+    const limited = await sharedRateLimitResponse("phoneVerify", phone);
 
     if (limited) {
       return limited;

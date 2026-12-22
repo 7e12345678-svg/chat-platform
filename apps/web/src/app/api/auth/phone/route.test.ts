@@ -2,9 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetRateLimits } from "@/lib/rate-limit";
+import { resetFakeSharedRateLimit } from "@/test/fakeSharedRateLimit";
 
 const auth = vi.hoisted(() => ({ signInWithOtp: vi.fn(), verifyOtp: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth }) }));
+vi.mock("@/lib/rate-limit-store", async () => ({
+  hitSharedRateLimit: (await import("@/test/fakeSharedRateLimit")).fakeHitSharedRateLimit,
+}));
 
 import { POST } from "./route";
 
@@ -20,6 +24,7 @@ const send = (body: unknown, ip = "1.1.1.1") =>
 beforeEach(() => {
   vi.clearAllMocks();
   resetRateLimits();
+  resetFakeSharedRateLimit();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   auth.signInWithOtp.mockResolvedValue({ error: null });
   auth.verifyOtp.mockResolvedValue({ data: { user: { id: "u1", factors: [] } }, error: null });
@@ -53,6 +58,30 @@ describe("POST /api/auth/phone", () => {
 
     for (let i = 0; i < 10; i += 1) await send({ action: "send", phone: `01234500${i}` }, "3.3.3.3");
     expect((await send({ action: "send", phone: "012345999" }, "3.3.3.3")).status).toBe(429);
+  });
+
+  it("keeps the SMS limits when requests land on other servers", async () => {
+    for (let i = 0; i < 5; i += 1) await send({ action: "send", phone: "012345678" }, `4.4.4.${i}`);
+
+    resetRateLimits(); // the next request reaches a fresh server
+    expect((await send({ action: "send", phone: "012345678" }, "4.4.4.9")).status).toBe(429);
+
+    for (let i = 0; i < 10; i += 1) await send({ action: "send", phone: `01234510${i}` }, "5.5.5.5");
+
+    resetRateLimits();
+    expect((await send({ action: "send", phone: "012345199" }, "5.5.5.5")).status).toBe(429);
+    expect(auth.signInWithOtp).toHaveBeenCalledTimes(15);
+  });
+
+  it("keeps code guesses limited when they land on other servers", async () => {
+    const body = { action: "verify", phone: "+85512345678", code: "123456" };
+    auth.verifyOtp.mockResolvedValue({ data: { user: null }, error: { message: "Token has expired or is invalid" } });
+
+    for (let i = 0; i < 10; i += 1) await send(body);
+
+    resetRateLimits();
+    expect((await send(body)).status).toBe(429);
+    expect(auth.verifyOtp).toHaveBeenCalledTimes(10);
   });
 
   it("signs in with the code, and asks for 2FA when it is on", async () => {
