@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 
-import { LocationDialog, PollDialog, StickerPicker } from "@/components/app/parts";
+import { GifMaker, LocationDialog, PollDialog, StickerPicker } from "@/components/app/parts";
 import type { MessageLocation } from "@/lib/chat/location";
 import { ArrowUp, ChartBar, FileText, MapPin, Mic, Paperclip, SendHorizontal, Smile, Sticker, Trash2, X } from "lucide-react";
 
@@ -93,8 +93,12 @@ export interface MessageComposerProps {
   mentionCandidates?: MentionCandidate[];
   /** Send a sticker. Without it, no sticker button. */
   onSendSticker?: (sticker: string) => void;
-  /** Send a Tenor GIF. Without it, no GIF tab. */
+  /** Send a Tenor GIF. */
   onSendGif?: (url: string) => void;
+  /** Send one of my own GIFs. With onSendGif or this, there is a GIF tab. */
+  onSendMyGif?: (gifId: string) => void;
+  /** Keep a GIF made here (and send it when `send`). Resolves to an error or null. Without it, no GIF maker. */
+  onSaveGif?: (gif: Blob, send: boolean) => Promise<string | null>;
   /** Send my current location. Resolves to an error or null. Without it, no button. */
   onSendLocation?: (location: MessageLocation) => Promise<string | null>;
   /** Create a poll (groups). Resolves to an error or null. */
@@ -182,11 +186,14 @@ export function MessageComposer({
   mentionCandidates = [],
   onSendSticker,
   onSendGif,
+  onSendMyGif,
+  onSaveGif,
   onSendLocation,
   onCreatePoll,
   canAttach = true,
 }: MessageComposerProps) {
   const [showStickers, setShowStickers] = useState(false);
+  const [showGifMaker, setShowGifMaker] = useState(false);
   const [showPollDialog, setShowPollDialog] = useState(false);
   const [showLocationDialog, setShowLocationDialog] = useState(false);
   /* ----------------------------------------------------------
@@ -611,7 +618,7 @@ export function MessageComposer({
    * ========================================================== */
 
   return (
-    <div className="shrink-0 border-t border-(--border) bg-(--surface) px-4 py-2.5 sm:px-4">
+    <div className="shrink-0 border-t border-(--border) bg-(--surface) px-2 py-2.5 sm:px-4">
       <div className="flex flex-col gap-2">
 
         {/* ============================================================
@@ -748,7 +755,8 @@ export function MessageComposer({
             </button>
           </div>
         ) : (
-        <div className="relative flex items-end gap-2">
+        <div className="relative flex items-end gap-1 sm:gap-2">
+        {/* Phones: tighter gaps, so "Type a message…" fits on one line. */}
         {/* ----------------------------------------------------
          * @MENTION SUGGESTIONS
          * ---------------------------------------------------- */}
@@ -873,9 +881,10 @@ export function MessageComposer({
             border
             border-(--border)
             bg-(--background)
-            px-3
+            px-2.5
             py-2
             transition-colors
+            sm:px-3
             focus-within:border-(--primary)
             focus-within:ring-2
             focus-within:ring-(--primary)/10
@@ -897,6 +906,7 @@ export function MessageComposer({
               max-h-35
               min-h-11
               w-full
+              min-w-0
               resize-none
               bg-transparent
               py-2
@@ -912,7 +922,7 @@ export function MessageComposer({
            * EMOJI BUTTON + PICKER
            * -------------------------------------------------- */}
 
-          <div ref={emojiPickerRef} className="relative mb-1 ml-2 shrink-0">
+          <div ref={emojiPickerRef} className="relative mb-1 ml-1 shrink-0 sm:ml-2">
             <button
               type="button"
               onClick={() => setShowEmojiPicker((value) => !value)}
@@ -1011,6 +1021,15 @@ export function MessageComposer({
                 <StickerPicker
                   onSendSticker={onSendSticker}
                   onSendGif={onSendGif}
+                  onSendMyGif={onSendMyGif}
+                  onCreateGif={
+                    onSaveGif
+                      ? () => {
+                          setShowStickers(false);
+                          setShowGifMaker(true);
+                        }
+                      : undefined
+                  }
                   onClose={() => setShowStickers(false)}
                 />
               )}
@@ -1086,6 +1105,10 @@ export function MessageComposer({
 
       {onSendLocation && showLocationDialog && (
         <LocationDialog onClose={() => setShowLocationDialog(false)} onSend={onSendLocation} />
+      )}
+
+      {onSaveGif && showGifMaker && (
+        <GifMaker open onClose={() => setShowGifMaker(false)} onSave={onSaveGif} />
       )}
     </div>
   );

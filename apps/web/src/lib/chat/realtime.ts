@@ -460,7 +460,13 @@ export function subscribeToCallSignals(
       },
     );
 
-  void authorizeAndSubscribe(supabase, channel);
+  // Calls depend on these signals: make a broken channel visible.
+  // (CLOSED is also what unsubscribing on purpose reports.)
+  void authorizeAndSubscribe(supabase, channel, (status, error) => {
+    if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "NO_SESSION") {
+      console.warn("[call] signalling channel:", status, error ?? "");
+    }
+  });
 
   return channel;
 }
@@ -468,18 +474,20 @@ export function subscribeToCallSignals(
 async function authorizeAndSubscribe(
   supabase: ReturnType<typeof createSupabaseBrowserClient>,
   channel: ReturnType<ReturnType<typeof createSupabaseBrowserClient>["channel"]>,
+  onStatus?: (status: string, error?: Error) => void,
 ) {
   const {
     data: { session },
   } = await supabase.auth.getSession();
 
   if (!session?.access_token) {
+    onStatus?.("NO_SESSION");
     return;
   }
 
   await supabase.realtime.setAuth(session.access_token);
 
-  channel.subscribe();
+  channel.subscribe(onStatus);
 }
 
 /* ============================================================

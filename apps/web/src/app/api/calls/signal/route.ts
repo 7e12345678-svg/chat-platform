@@ -166,8 +166,11 @@ export async function POST(request: Request) {
   }
 
   // Wake the callee's phone / closed tab (1:1 only: group
-  // members are told by the "group call" message).
-  if (kind === "offer" && !isGroup) {
+  // members are told by the "group call" message). A restart
+  // offer reconnects a call that is already running: no ring.
+  const isRestart = Boolean((payload as { restart?: unknown } | null)?.restart);
+
+  if (kind === "offer" && !isGroup && !isRestart) {
     const video = Boolean((payload as { video?: unknown } | null)?.video);
 
     schedulePush(async () => {

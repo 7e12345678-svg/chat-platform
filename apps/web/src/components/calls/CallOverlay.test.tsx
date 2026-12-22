@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { IDLE_CALL, type CallSnapshot } from "@/lib/calls/call-controller";
@@ -89,5 +89,91 @@ describe("CallOverlay", () => {
 
     expect(screen.getByRole("status").textContent).toBe("Declined");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("shows Reconnecting… while the connection is coming back", () => {
+    render(
+      <CallOverlay
+        call={withPhase({ phase: "active", connectedAt: Date.now(), reconnecting: true })}
+        peerName="Dara"
+        {...handlers()}
+      />,
+    );
+
+    expect(screen.getByRole("status").textContent).toBe("Reconnecting…");
+  });
+});
+
+describe("CallOverlay: remote sound", () => {
+  const remoteStream = { getTracks: () => [], getVideoTracks: () => [], getAudioTracks: () => [] } as unknown as MediaStream;
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("plays the other person's voice through <audio>", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+
+    const { container } = render(
+      <CallOverlay
+        call={withPhase({ phase: "active", connectedAt: Date.now(), remoteStream })}
+        peerName="Dara"
+        {...handlers()}
+      />,
+    );
+    await act(async () => undefined);
+
+    const audio = container.querySelector("audio") as HTMLAudioElement & { srcObject: unknown };
+    expect(audio.srcObject).toBe(remoteStream);
+    expect(play).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Tap to turn on sound" })).toBeNull();
+  });
+
+  it("offers a button when the browser blocks autoplay, and plays on tap", async () => {
+    const blocked = Object.assign(new Error("autoplay"), { name: "NotAllowedError" });
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockRejectedValueOnce(blocked)
+      .mockResolvedValue(undefined);
+
+    render(
+      <CallOverlay
+        call={withPhase({ phase: "active", connectedAt: Date.now(), remoteStream })}
+        peerName="Dara"
+        {...handlers()}
+      />,
+    );
+    await act(async () => undefined);
+
+    const button = screen.getByRole("button", { name: "Tap to turn on sound" });
+
+    await act(async () => {
+      fireEvent.click(button);
+    });
+
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Tap to turn on sound" })).toBeNull();
+  });
+  it("shows the other person's screen when they start sharing mid voice call", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const stream = {
+      getTracks: () => [],
+      getVideoTracks: () => [{ kind: "video" }],
+      getAudioTracks: () => [],
+    } as unknown as MediaStream;
+    const call = withPhase({ phase: "active", connectedAt: Date.now(), remoteStream: stream });
+
+    const { container, rerender } = render(<CallOverlay call={call} peerName="Dara" {...handlers()} />);
+    expect(container.querySelector("video")).toBeNull();
+
+    // Same stream, now with their screen: the <video> appears later.
+    await act(async () => {
+      rerender(<CallOverlay call={{ ...call, remoteScreenSharing: true }} peerName="Dara" {...handlers()} />);
+    });
+
+    const video = screen.getByLabelText("Dara's screen") as HTMLVideoElement & { srcObject: unknown };
+    expect(video.srcObject).toBe(stream);
+    vi.restoreAllMocks();
   });
 });

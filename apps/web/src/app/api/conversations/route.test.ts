@@ -144,11 +144,56 @@ describe("GET /api/conversations", () => {
         lastMessage: null,
         updatedAt: "2026-12-19T10:00:00Z",
         settings: { mutedUntil: null, archivedAt: null, pinnedAt: null, folderId: null },
+        theme: null,
       },
     ]);
 
     const conversationsQuery = fake.calls.find((call) => call.table === "conversations")!;
     expect(filterValue(conversationsQuery, "in", "id")).toEqual(["conversation-direct"]);
+  });
+
+  describe("chat themes", () => {
+    const respond = (themes: FakeResult) => (query: FakeQuery): FakeResult => {
+      if (query.table === "conversation_members" && filterValue(query, "eq", "user_id") === ME) {
+        return { data: [{ conversation_id: "conversation-direct" }], error: null };
+      }
+      if (query.table === "conversation_members") {
+        return { data: [{ conversation_id: "conversation-direct", user_id: DARA }], error: null };
+      }
+      if (query.table === "conversations" && query.columns?.includes("theme")) {
+        return themes;
+      }
+      if (query.table === "conversations") {
+        return { data: [directConversation], error: null };
+      }
+      if (query.table === "profiles") {
+        return { data: [daraProfile], error: null };
+      }
+      return { data: [], error: null };
+    };
+
+    it("shows each chat's theme", async () => {
+      useDatabase(
+        respond({
+          data: [{ id: "conversation-direct", theme: "forest", theme_accent: null, theme_background_path: null }],
+          error: null,
+        }),
+      );
+
+      const result = await (await GET()).json();
+
+      expect(result.data[0].theme).toEqual({ id: "forest", accent: null, backgroundUrl: null });
+    });
+
+    it("still loads the chats before the themes migration has run", async () => {
+      useDatabase(respond({ data: null, error: { code: "42703", message: "column conversations.theme does not exist" } }));
+
+      const response = await GET();
+      const result = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(result.data[0]).toMatchObject({ id: "conversation-direct", theme: null });
+    });
   });
 
   it("doesn't load the profiles of everybody in my groups", async () => {

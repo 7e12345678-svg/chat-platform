@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowLeft, Ban, Check, CheckCheck, ChevronDown, ChevronUp, CircleAlert, Clock, FileText, Flag, Forward, Heart, MessageCircle, Pencil, Phone, Pin, Reply, Search, Star, Trash2, Video, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, Ban, Check, CheckCheck, ChevronDown, ChevronUp, CircleAlert, Clock, FileText, Flag, Forward, Heart, ImagePlus, MessageCircle, Pencil, Phone, Pin, Reply, Search, Star, Trash2, Video, X } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -23,8 +23,9 @@ import { splitMentions } from "@/lib/chat/mentions";
 import { parseFormatting, type FormatNode } from "@/lib/chat/format";
 import { findFirstUrl } from "@/lib/chat/format";
 import { describeMessageForPreview, isPendingMessage } from "@/lib/chat/messages";
-import type { ApiPoll, PollInput } from "@/lib/chat/rich";
+import { isGifImageUrl, type ApiPoll, type PollInput } from "@/lib/chat/rich";
 import { describeCall, type CallInfo } from "@/lib/calls/call-info";
+import { chatThemeStyle, describeThemeEvent, type ChatEvent, type ChatTheme } from "@/lib/chat/chat-themes";
 import { describeStoryRef, type ApiStoryRef } from "@/lib/chat/story-ref";
 import { STORY_BACKGROUND_CLASSES } from "@/components/stories/storyStyles";
 import type { StoryBackground } from "@/lib/stories";
@@ -106,6 +107,8 @@ export interface Message {
 
   /** Call history ("📞 Voice call · 2m"). */
   callInfo?: CallInfo;
+  /** A line about the chat itself ("Dara changed the theme"). */
+  event?: ChatEvent;
   /** Reply / reaction to a story. */
   storyRef?: ApiStoryRef;
 
@@ -146,6 +149,10 @@ export interface ChatAreaProps {
   isGroup?: boolean;
   /** ចាប់ផ្តើមការហៅ (1:1 ប៉ុណ្ណោះ)។ បើគ្មាន លាក់ប៊ូតុង។ */
   onStartCall?: (video: boolean) => void;
+  /** ⋮: the chat's info (members, photos, block…) where it isn't on screen. */
+  onOpenInfo?: () => void;
+  /** The chat's look, shared by its members (null = normal). */
+  theme?: ChatTheme | null;
   /** ឈ្មោះ/រូបអ្នកផ្ញើ តាម user id (សម្រាប់ក្រុម)។ */
   senderProfiles?: Record<
     string,
@@ -174,6 +181,12 @@ export interface ChatAreaProps {
   /* ---------- rich messages ---------- */
   onSendSticker?: (sticker: string) => void;
   onSendGif?: (url: string) => void;
+  /** Send one of my own GIFs. */
+  onSendMyGif?: (gifId: string) => void;
+  /** Keep a GIF made in the GIF maker (and send it when `send`). */
+  onSaveGif?: (gif: Blob, send: boolean) => Promise<string | null>;
+  /** Add a GIF someone sent to my own GIFs. */
+  onSaveGifFromMessage?: (message: Message) => void;
   /** Send my current location (resolves to an error or null). */
   onSendLocation?: (location: MessageLocation) => Promise<string | null>;
   /** Photos and files can be attached (default). */
@@ -450,6 +463,8 @@ export function ChatArea({
   isGroup = false,
   senderProfiles,
   onStartCall,
+  onOpenInfo,
+  theme = null,
   messages,
   isTyping = false,
   onBack,
@@ -476,6 +491,9 @@ export function ChatArea({
   onOpenPost,
   onSendSticker,
   onSendGif,
+  onSendMyGif,
+  onSaveGif,
+  onSaveGifFromMessage,
   onSendLocation,
   canAttach,
   onCreatePoll,
@@ -1173,6 +1191,8 @@ useEffect(() => {
 
   return (
     <section
+      data-chat-theme={theme?.id}
+      style={chatThemeStyle(theme)}
       className="
         flex
         h-full
@@ -1369,11 +1389,14 @@ useEffect(() => {
      * MORE BUTTON
      * -------------------------------------------------------- */}
 
+    {onOpenInfo && (
     <button
       type="button"
+      onClick={onOpenInfo}
       aria-label={t("More conversation options")}
       title={t("More options")}
       className="
+        lg:hidden
         flex
         h-9
         w-9
@@ -1393,6 +1416,7 @@ useEffect(() => {
       
       ⋮
     </button>
+    )}
   </div>
 
   </header>
@@ -1520,7 +1544,7 @@ useEffect(() => {
   ref={messagesContainerRef}
   data-message-list
   onScroll={handleMessagesScroll}
-  className="relative min-h-0 flex-1 overflow-y-auto"
+  className="relative min-h-0 flex-1 overflow-y-auto [background:var(--chat-bg)]"
 >
 
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-5 sm:px-4 sm:py-6">
@@ -1621,6 +1645,21 @@ useEffect(() => {
       ? "mt-3"
       : "mt-0.5";
 
+    // "Dara changed the theme": a quiet line, not a bubble.
+    if (message.event && !message.deleted) {
+      const who = isGroup
+        ? (senderProfile ?? senderProfiles?.[message.senderId ?? ""])?.displayName ?? t("Someone")
+        : displayName;
+
+      return (
+        <div key={message.id} id={`message-${message.id}`} className="my-2 flex justify-center px-6">
+          <p className="rounded-full bg-(--surface)/85 px-3 py-1 text-center text-xs text-(--text-secondary) shadow-sm backdrop-blur">
+            {describeThemeEvent(message.event, isMine, who)}
+          </p>
+        </div>
+      );
+    }
+
     return (
       <div
         key={message.id}
@@ -1671,7 +1710,7 @@ useEffect(() => {
                   "bg-transparent text-(--text-primary)"
                 : isMine
                   ? "bg-[var(--primary)] px-3.5 py-2.5 text-white shadow-sm hover:-translate-y-px hover:shadow-md"
-                  : "border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[var(--text-primary)] shadow-sm hover:-translate-y-px hover:shadow-md",
+                  : "border border-[var(--border)] bg-[var(--bubble-other,var(--surface))] px-3.5 py-2.5 text-[var(--bubble-other-text,var(--text-primary))] shadow-sm hover:-translate-y-px hover:shadow-md",
 
               /* ----------------------------------------------
                * BUBBLE CORNERS
@@ -2455,6 +2494,20 @@ useEffect(() => {
         </button>
       )}
 
+      {onSaveGifFromMessage && !isMine && !message.deleted && (message.gifUrl || isGifImageUrl(message.imageUrl)) && (
+        <button
+          type="button"
+          onClick={() => {
+            onSaveGifFromMessage(message);
+            setActiveMessageId(null);
+          }}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
+        >
+          <ImagePlus aria-hidden="true" size={15} />
+          <span>{t("Save GIF")}</span>
+        </button>
+      )}
+
       {onStarMessage && !message.deleted && (
         <button
           type="button"
@@ -2799,6 +2852,8 @@ useEffect(() => {
   mentionCandidates={composerMentionCandidates}
   onSendSticker={onSendSticker}
   onSendGif={onSendGif}
+  onSendMyGif={onSendMyGif}
+  onSaveGif={onSaveGif}
   onSendLocation={onSendLocation}
   canAttach={canAttach}
   onCreatePoll={isGroup ? onCreatePoll : undefined}

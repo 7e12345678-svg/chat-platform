@@ -2,10 +2,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { LOCATION_PREVIEW, readLocation, type MessageLocation } from "@/lib/chat/location";
 
 import { readCallInfo, type CallInfo } from "@/lib/calls/call-info";
+import { readChatEvent, type ChatEvent } from "@/lib/chat/chat-themes";
 import { readStoryRef, type ApiStoryRef, type StoryRef } from "@/lib/chat/story-ref";
 import { asDownload, signUrls } from "@/lib/signed-urls";
 
-import type { ApiPoll, PollOption } from "./rich";
+import { isGifMessagePath, type ApiPoll, type PollOption } from "./rich";
 
 /* ============================================================
  * MESSAGE ROWS → API MESSAGES
@@ -91,6 +92,8 @@ export interface ApiMessage {
   summary?: string;
   /** Call history bubble. */
   callInfo?: CallInfo;
+  /** A line about the chat itself ("Dara changed the theme"). */
+  event?: ChatEvent;
   /** Reply / reaction to a story. */
   storyRef?: ApiStoryRef;
   /** Shared point on the map. */
@@ -130,7 +133,7 @@ export function describeMessage(row: MessageRow): string {
   }
 
   if (row.image_url) {
-    return "📷 Photo";
+    return isGifMessagePath(row.image_url) ? "GIF" : "📷 Photo";
   }
 
   if (row.voice_duration_ms !== null && row.voice_duration_ms !== undefined) {
@@ -290,8 +293,9 @@ export async function toApiMessages(
     const deleted = Boolean(row.deleted_at);
     // Stickers, GIFs and polls keep only a preview in `content`.
     const callInfo = deleted ? null : readCallInfo(row.call_info);
+    const event = deleted ? null : readChatEvent(row.call_info);
     const location = deleted ? null : readLocation(row.location);
-    const isRich = Boolean(row.sticker || row.gif_url || row.has_poll || callInfo || location);
+    const isRich = Boolean(row.sticker || row.gif_url || row.has_poll || callInfo || event || location);
     const replyRow = row.reply_to_id ? byId.get(row.reply_to_id) : undefined;
 
     const fileUrl = row.file_path ? fileUrls.get(row.file_path) : undefined;
@@ -339,6 +343,7 @@ export async function toApiMessages(
       poll: deleted ? null : (polls.get(row.id) ?? null),
       ...(isRich && !deleted && row.content ? { summary: row.content } : {}),
       ...(callInfo ? { callInfo } : {}),
+      ...(event ? { event } : {}),
       ...(location ? { location } : {}),
       ...(storyRefs.has(row.id) ? { storyRef: toApiStoryRef(storyRefs.get(row.id)!, liveStories) } : {}),
       createdAt: row.created_at,

@@ -1,8 +1,10 @@
 import { getIceServers, type IncomingSignal, type OutgoingSignal } from "./call-controller";
 import {
   addVideoSlot,
+  describeMediaError,
   describeScreenError,
   getVideoSender,
+  openCallMedia,
   openScreen,
   openVideoSlot,
   readMediaState,
@@ -22,6 +24,12 @@ import {
  *
  * All group signals carry payload.group = true and the group
  * call id, so they never reach the 1:1 controller.
+ *
+ * A dropped connection ("disconnected" / "failed") doesn't
+ * remove the person at once: whoever made the first offer
+ * makes a fresh connection (a new offer, which the other side
+ * already answers by replacing its old one). Only if they
+ * aren't back within reconnectTimeoutMs are they dropped.
  * ============================================================ */
 
 export interface GroupPeer {
@@ -85,6 +93,19 @@ export interface GroupCallControllerOptions {
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
   heartbeatMs?: number;
   endedDisplayMs?: number;
+  /** "disconnected" this long → reconnect (ms). */
+  disconnectGraceMs?: number;
+  /** Not back within this → drop the person (ms). */
+  reconnectTimeoutMs?: number;
+}
+
+const DEFAULT_DISCONNECT_GRACE_MS = 3_000;
+const DEFAULT_RECONNECT_TIMEOUT_MS = 25_000;
+
+/** Timers for one person whose connection dropped. */
+interface Recovery {
+  deadline: ReturnType<typeof setTimeout>;
+  grace: ReturnType<typeof setTimeout> | null;
 }
 
 interface PeerEntry {
@@ -109,22 +130,19 @@ function readSdp(payload: unknown): string | null {
 }
 
 function mediaError(error: unknown, video: boolean): string {
-  const name = error instanceof Error ? error.name : "";
+  const name = (error as { name?: unknown } | null)?.name;
 
   if (name === "NotAllowedError" || name === "SecurityError") {
     return video ? "Allow camera and microphone access to join." : "Allow microphone access to join.";
   }
 
-  if (name === "NotFoundError" || name === "OverconstrainedError") {
-    return video ? "No camera or microphone found." : "No microphone found.";
-  }
-
-  return "Could not access your camera or microphone.";
+  return describeMediaError(error, video);
 }
 
 export class GroupCallController {
   private snapshot: GroupCallSnapshot = IDLE_GROUP_CALL;
   private peers = new Map<string, PeerEntry>();
+  private recoveries = new Map<string, Recovery>();
   /** Signals that arrived before my media was ready. */
   private pending: IncomingSignal[] = [];
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -205,14 +223,8 @@ export class GroupCallController {
     let stream: MediaStream;
 
     try {
-      const getUserMedia =
-        this.options.getUserMedia ??
-        ((constraints: MediaStreamConstraints) => navigator.mediaDevices.getUserMedia(constraints));
-
-      stream = await getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-        video: video ? { width: { ideal: 640 }, height: { ideal: 480 } } : false,
-      });
+      // Smaller video: everyone sends to everyone.
+      stream = await openCallMedia(video, { width: 640, height: 480 }, this.options.getUserMedia);
     } catch (error) {
       this.update(IDLE_GROUP_CALL);
       return mediaError(error, video);
@@ -314,7 +326,8 @@ export class GroupCallController {
 
     if (!stream) return;
 
-    this.closePeer(userId);
+    // A reconnect replaces the old connection but keeps its deadline.
+    this.closePeer(userId, { keepRecovery: true });
 
     const config: RTCConfiguration = { iceServers: this.options.iceServers ?? getIceServers() };
     const pc = this.options.createPeerConnection
@@ -369,13 +382,20 @@ export class GroupCallController {
     pc.onconnectionstatechange = () => {
       if (this.peers.get(userId) !== entry) return;
 
-      if (pc.connectionState === "connected" && !entry.connected) {
-        entry.connected = true;
-        this.publishPeers();
-        void this.send(userId, "state", this.stateFor());
-      }
+      const state = pc.connectionState;
 
-      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+      if (state === "connected") {
+        this.clearRecovery(userId);
+
+        if (!entry.connected) {
+          entry.connected = true;
+          this.publishPeers();
+          void this.send(userId, "state", this.stateFor());
+        }
+      } else if (state === "disconnected" || state === "failed") {
+        console.warn(`[group call] connection to a participant: ${state}`);
+        this.recover(entry, state);
+      } else if (state === "closed") {
         this.closePeer(userId);
         this.publishPeers();
       }
@@ -420,7 +440,78 @@ export class GroupCallController {
     }
   }
 
-  private closePeer(userId: string) {
+  /**
+   * The connection to userId dropped. Both sides keep them for
+   * reconnectTimeoutMs; the side that offered first reconnects
+   * (at once on "failed", after a grace time on "disconnected").
+   */
+  private recover(entry: PeerEntry, state: "disconnected" | "failed") {
+    const { userId } = entry;
+
+    if (entry.connected) {
+      entry.connected = false;
+      this.publishPeers();
+    }
+
+    let recovery = this.recoveries.get(userId);
+
+    if (!recovery) {
+      recovery = {
+        grace: null,
+        deadline: setTimeout(() => {
+          this.recoveries.delete(userId);
+
+          if (!this.peers.get(userId)?.connected) {
+            console.warn("[group call] a participant did not reconnect: dropping them");
+            this.closePeer(userId);
+            this.publishPeers();
+          }
+        }, this.options.reconnectTimeoutMs ?? DEFAULT_RECONNECT_TIMEOUT_MS),
+      };
+      this.recoveries.set(userId, recovery);
+    }
+
+    if (!entry.initiator) return;
+
+    const reconnect = () => {
+      const current = this.peers.get(userId);
+
+      if (current === entry && !entry.connected && this.snapshot.phase === "active") {
+        void this.connect(userId, true);
+      }
+    };
+
+    if (recovery.grace) {
+      clearTimeout(recovery.grace);
+      recovery.grace = null;
+    }
+
+    if (state === "failed") {
+      reconnect();
+    } else {
+      const current = recovery;
+      current.grace = setTimeout(() => {
+        current.grace = null;
+        reconnect();
+      }, this.options.disconnectGraceMs ?? DEFAULT_DISCONNECT_GRACE_MS);
+    }
+  }
+
+  private clearRecovery(userId: string) {
+    const recovery = this.recoveries.get(userId);
+
+    if (!recovery) return;
+
+    clearTimeout(recovery.deadline);
+    if (recovery.grace) clearTimeout(recovery.grace);
+    this.recoveries.delete(userId);
+  }
+
+  private closePeer(userId: string, options: { keepRecovery?: boolean } = {}) {
+    if (!options.keepRecovery) {
+      this.clearRecovery(userId);
+    }
+
     const entry = this.peers.get(userId);
 
     if (!entry) return;

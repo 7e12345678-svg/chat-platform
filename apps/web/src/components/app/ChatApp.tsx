@@ -45,6 +45,8 @@ import {
   type SettingsPatch,
 } from "@/lib/chat/organize-shared";
 import { isCompanion } from "@/lib/companion/shared";
+import type { ChatTheme } from "@/lib/chat/chat-themes";
+import { ThemeSheet, type ThemeChoice } from "@/components/chat/ThemeSheet";
 import { getLocale, t, tn } from "@/lib/i18n";
 import { watchSystemTheme } from "@/lib/theme";
 import type { CreateStoryDialogProps } from "@/components/stories/CreateStoryDialog";
@@ -150,6 +152,8 @@ interface Conversation {
   updatedAt: string;
   /** My private mute / archive / pin / folder settings. */
   settings?: ChatSettings;
+  /** The chat's look, shared by its members (null = normal). */
+  theme?: ChatTheme | null;
 }
 
 /* ============================================================
@@ -419,6 +423,12 @@ export default function ChatApp() {
     setShowMobileChat,
   ] = useState(false);
 
+  /** The chat whose info (⋮) is open full screen; below `lg` only. */
+  const [infoOpenFor, setInfoOpenFor] = useState<ConversationId | null>(null);
+
+  /** The chat whose theme picker is open. */
+  const [themeSheetFor, setThemeSheetFor] = useState<ConversationId | null>(null);
+
   // Phones show the list or the chat, never both.
   const isDesktop = useIsDesktop();
 
@@ -584,6 +594,7 @@ export default function ChatApp() {
         body: describeForNotification(message),
         tag: conversationId,
         icon: conversation?.otherUser?.avatarUrl ?? undefined,
+        conversationId,
         onClick: () => selectConversationRef.current(conversationId),
       });
     },
@@ -649,6 +660,11 @@ export default function ChatApp() {
           rawMessage,
           userId,
         );
+
+        // Someone changed this chat's theme: show it right away.
+        if (message.event) {
+          refreshThemeRef.current(conversationId);
+        }
 
 // Attachments need signed URLs and replies need a preview:
 // read this message back from the API.
@@ -971,6 +987,10 @@ const currentUserIdRef = useRef<string | null>(null);
         }
 
         const message = mapRealtimeMessage(rawMessage, userId);
+
+        if (message.event) {
+          refreshThemeRef.current(conversationId);
+        }
 
         setMessagesByConversation((currentMessages) => ({
           ...currentMessages,
@@ -2175,7 +2195,8 @@ if (loadedMessages) {
     return attempt(async () => {
       const response = await fetch(url, {
         ...init,
-        headers: init.body
+        // FormData sets its own multipart type.
+        headers: init.body && !(init.body instanceof FormData)
           ? { "Content-Type": "application/json" }
           : undefined,
       });
@@ -2349,6 +2370,69 @@ if (loadedMessages) {
       ),
     );
   };
+
+  /* ==========================================================
+   * CHAT THEME (shared by everyone in the chat)
+   * ========================================================== */
+
+  const setConversationTheme = (conversationId: ConversationId, theme: ChatTheme | null) => {
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === conversationId ? { ...conversation, theme } : conversation,
+      ),
+    );
+  };
+
+  /** Resolves to an error message, or null once saved. */
+  const handleSaveTheme = async (conversationId: ConversationId, choice: ThemeChoice): Promise<string | null> => {
+    let body: BodyInit;
+
+    if (choice.kind === "photo") {
+      const form = new FormData();
+      form.set("file", choice.file);
+      form.set("accent", choice.accent);
+      body = form;
+    } else {
+      body = JSON.stringify({ theme: choice.theme });
+    }
+
+    const result = await requestJson(
+      `/api/conversations/${encodeURIComponent(conversationId)}/theme`,
+      { method: "PUT", body },
+      "Could not change the theme",
+    );
+
+    if (!result.ok) {
+      return result.message;
+    }
+
+    const saved = result.data as { theme: ChatTheme | null; message: Message | null };
+
+    setConversationTheme(conversationId, saved.theme);
+
+    if (saved.message) {
+      setMessagesByConversation((current) => ({
+        ...current,
+        [conversationId]: upsertMessage(current[conversationId] ?? [], saved.message!),
+      }));
+    }
+
+    return null;
+  };
+
+  /** Someone changed a chat's theme: load it (with a fresh photo URL). */
+  const refreshThemeRef = useRef((conversationId: ConversationId) => {
+    void attempt(async () => {
+      const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/theme`);
+      const result = await response.json().catch(() => null);
+
+      if (response.ok && result?.success) {
+        setConversationTheme(conversationId, (result.data as { theme: ChatTheme | null }).theme);
+      }
+    }, (error: unknown) => {
+      console.error("Failed to load the chat theme:", error);
+    });
+  });
 
   /* ==========================================================
  * MARK CONVERSATION AS READ
@@ -3171,6 +3255,75 @@ const handleRetryMessage = (localId: string) => {
     showSentMessage(conversationId, result.data as Message);
   };
 
+  /** Send one of my own GIFs: copied into the chat, then sent as a photo. */
+  const sendMyGif = async (gifId: string, conversationId = selectedConversationId): Promise<string | null> => {
+    if (!conversationId) {
+      return t("Could not send the GIF");
+    }
+
+    const chat = `/api/conversations/${encodeURIComponent(conversationId)}`;
+    const copied = await requestJson(
+      `${chat}/gif`,
+      { method: "POST", body: JSON.stringify({ gifId }) },
+      "Could not send the GIF",
+    );
+
+    if (!copied.ok) {
+      return copied.message;
+    }
+
+    const sent = await requestJson(
+      `${chat}/messages`,
+      { method: "POST", body: JSON.stringify({ imagePath: (copied.data as { path: string }).path }) },
+      "Could not send the GIF",
+    );
+
+    if (!sent.ok) {
+      return sent.message;
+    }
+
+    showSentMessage(conversationId, sent.data as Message);
+    return null;
+  };
+
+  /** Keep a GIF made in the GIF maker, and send it to the open chat when asked. */
+  const saveCreatedGif = async (gif: Blob, send: boolean): Promise<string | null> => {
+    const conversationId = selectedConversationId;
+    const form = new FormData();
+    form.append("file", new File([gif], "gif.gif", { type: "image/gif" }));
+
+    const saved = await requestJson("/api/gifs/mine", { method: "POST", body: form }, "Could not save the GIF");
+
+    if (!saved.ok) {
+      return saved.message;
+    }
+
+    if (!send) {
+      setToast(t("Saved to My GIFs"));
+      return null;
+    }
+
+    const failure = await sendMyGif((saved.data as { gif: { id: string } }).gif.id, conversationId);
+
+    if (failure) {
+      // It is kept: it can be sent again from My GIFs.
+      setToast(failure);
+    }
+
+    return null;
+  };
+
+  /** Add a GIF someone sent to my own GIFs. */
+  const saveGifFromMessage = async (message: Message) => {
+    const result = await requestJson(
+      "/api/gifs/mine",
+      { method: "POST", body: JSON.stringify({ messageId: message.id }) },
+      "Could not save the GIF",
+    );
+
+    setToast(result.ok ? t("Saved to My GIFs") : result.message);
+  };
+
   /** Send a point on the map. Resolves to an error message or null. */
   const sendLocation = async (location: MessageLocation): Promise<string | null> => {
     const conversationId = selectedConversationId;
@@ -3295,7 +3448,8 @@ const handleRetryMessage = (localId: string) => {
 
   for (const conversation of conversations) {
     const loaded = messagesByConversation[conversation.id];
-    const newest = loaded?.[loaded.length - 1];
+    // Theme lines don't count as activity (the chat keeps its place).
+    const newest = loaded?.filter((message) => !message.event).at(-1);
     // After a pause the list can know a newer one than was loaded before.
     const last =
       newest && Date.parse(conversation.lastMessage?.createdAt ?? "") > Date.parse(newest.createdAt ?? "")
@@ -3743,6 +3897,17 @@ const handleRetryMessage = (localId: string) => {
       : (gifUrl: string) => {
           void sendRichMessage({ gifUrl });
         },
+    onSendMyGif: isActiveCompanion
+      ? undefined
+      : (gifId: string) => {
+          void sendMyGif(gifId).then((failure) => {
+            if (failure) setToast(failure);
+          });
+        },
+    onSaveGif: isActiveCompanion ? undefined : saveCreatedGif,
+    onSaveGifFromMessage: (message: Message) => {
+      void saveGifFromMessage(message);
+    },
     onCreatePoll: handleCreatePoll,
     onSendLocation: isActiveCompanion ? undefined : sendLocation,
     onVotePoll: (messageId: string, pollId: string, optionIds: string[]) =>
@@ -3772,7 +3937,13 @@ const handleRetryMessage = (localId: string) => {
     statusText: activeStatusText,
     isGroup: isActiveGroup,
     senderProfiles,
+    onOpenInfo: activeConversation ? () => setInfoOpenFor(selectedConversationId) : undefined,
+    theme: activeConversation?.theme ?? null,
   };
+
+  // Another chat, the list or the feed: the info closes by itself.
+  const isInfoOpen =
+    infoOpenFor !== null && infoOpenFor === selectedConversationId && activeView === "messages";
 
   // Where a message or post can be sent on to: not to the AI.
   const forwardTargets = conversations
@@ -3803,16 +3974,9 @@ const handleRetryMessage = (localId: string) => {
     />
   );
 
-  /* ==========================================================
-   * RENDER
-   * ========================================================== */
-
-  return (
-    <AppShell
-      sidebar={sidebar}
-      rightPanel={
-        activeView === "feed" || !isDesktop ? undefined : (
-          <RightPanel
+  /** The chat's info: next to the chat (desktop) or full screen (⋮). */
+  const renderConversationInfo = (onClose?: () => void) => (
+    <RightPanel
             // Reset rename/confirm state per conversation.
             key={selectedConversationId}
             conversation={activeConversation}
@@ -3826,6 +3990,11 @@ const handleRetryMessage = (localId: string) => {
             onRemoveMember={handleRemoveMember}
             onLeaveGroup={handleLeaveGroup}
             onRenameGroup={handleRenameGroup}
+            onOpenTheme={
+              activeConversation && !isActiveCompanion
+                ? () => setThemeSheetFor(selectedConversationId)
+                : undefined
+            }
             relationship={
               activeOtherUser
                 ? getRelationship(friendsOverview, activeOtherUser.id)
@@ -3856,8 +4025,19 @@ const handleRetryMessage = (localId: string) => {
             }
             media={activeConversation ? activeMedia : undefined}
             onOpenImage={setViewerImageId}
+            onClose={onClose}
           />
-        )
+  );
+
+  /* ==========================================================
+   * RENDER
+   * ========================================================== */
+
+  return (
+    <AppShell
+      sidebar={sidebar}
+      rightPanel={
+        activeView === "feed" || !isDesktop ? undefined : renderConversationInfo()
       }
     >
       {activeView === "feed" && (
@@ -4122,6 +4302,21 @@ const handleRetryMessage = (localId: string) => {
           </div>
         </div>
       )}
+      {/* ======================================================
+       * CHAT INFO (⋮) on phones and tablets
+       * ====================================================== */}
+
+      {isInfoOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("Conversation Info")}
+          className="fixed inset-0 z-50 flex min-h-0 flex-col bg-[var(--background)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] lg:hidden"
+        >
+          {renderConversationInfo(() => setInfoOpenFor(null))}
+        </div>
+      )}
+
       {dialogMode !== null && (
         <NewConversationDialog
           // Remount when switching between modes.
@@ -4158,6 +4353,15 @@ const handleRetryMessage = (localId: string) => {
         >
           {t(toast)}
         </div>
+      )}
+
+      {themeSheetFor !== null && themeSheetFor === selectedConversationId && (
+        <ThemeSheet
+          key={themeSheetFor}
+          current={activeConversation?.theme ?? null}
+          onClose={() => setThemeSheetFor(null)}
+          onSave={(choice) => handleSaveTheme(themeSheetFor, choice)}
+        />
       )}
 
       {forwardingMessage && (

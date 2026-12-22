@@ -75,8 +75,13 @@ describe("search helpers", () => {
 
     expect(hitText({ ...row, content: "hi" })).toBe("hi");
     expect(hitText({ ...row, image_url: "a.jpg" })).toBe("📷 Photo");
+    expect(hitText({ ...row, image_url: "me/chat/x-gif.gif" })).toBe("GIF");
     expect(hitText({ ...row, sticker: "🐱" })).toBe("🐱");
     expect(hitText({ ...row, has_poll: true, content: "Lunch?" })).toBe("📊 Lunch?");
     expect(hitText({ ...row, file_name: "a.pdf" })).toBe("📎 a.pdf");
+    expect(hitText({ ...row, content: "changed the theme", call_info: { event: "theme", theme: "ocean" } })).toBe(
+      "🎨 changed the theme",
+    );
+    expect(hitText({ ...row, call_info: { callId: "x", status: "ended" } })).toBe("📞 Call");
   });
 });

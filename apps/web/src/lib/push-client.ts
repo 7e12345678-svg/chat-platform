@@ -83,9 +83,11 @@ export async function enablePush(): Promise<string | null> {
     return "Notifications are blocked. Allow them in your browser's site settings.";
   }
 
-  const registration = (await registerServiceWorker()) ?? (await navigator.serviceWorker.ready);
+  await registerServiceWorker();
 
   try {
+    // Subscribing needs an active worker; a fresh one may still be installing.
+    const registration = await navigator.serviceWorker.ready;
     const subscription =
       (await registration.pushManager.getSubscription()) ??
       (await registration.pushManager.subscribe({

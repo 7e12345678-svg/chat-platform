@@ -4,6 +4,7 @@ import { createFakeSupabase, type FakeQuery } from "@/test/fakeSupabase";
 
 const mockRequireUser = vi.hoisted(() => vi.fn());
 const mockAdminClient = vi.hoisted(() => vi.fn());
+const mockSchedulePush = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/requireUser", () => ({
   requireUser: mockRequireUser,
@@ -11,6 +12,11 @@ vi.mock("@/lib/auth/requireUser", () => ({
 
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseAdminClient: mockAdminClient,
+}));
+
+vi.mock("@/lib/push", () => ({
+  schedulePush: mockSchedulePush,
+  sendPushToUsers: vi.fn(),
 }));
 
 import { POST } from "./route";
@@ -142,5 +148,18 @@ describe("POST /api/calls/signal", () => {
     expect(
       (await signal({ payload: { sdp: "x".repeat(40 * 1024) } })).status,
     ).toBe(413);
+  });
+  it("wakes the other person's phone for a new call", async () => {
+    useDatabase();
+    expect((await signal()).status).toBe(200);
+    expect(mockSchedulePush).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ring again when a running call reconnects (ICE restart offer)", async () => {
+    useDatabase();
+    const response = await signal({ payload: { sdp: "v=0", video: false, restart: true } });
+
+    expect(response.status).toBe(200);
+    expect(mockSchedulePush).not.toHaveBeenCalled();
   });
 });

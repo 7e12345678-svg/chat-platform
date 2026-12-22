@@ -118,10 +118,17 @@ export async function POST(
    * Build a safe unique Storage path.
    * ----------------------------------------------------------
    */
-  const safeFileName = file.name.replace(
+  const cleanName = file.name.replace(
     /[^a-zA-Z0-9._-]/g,
     "_",
   );
+
+  // A GIF always ends in .gif: that is how it is known as one
+  // later (shown as "GIF", can be saved to My GIFs).
+  const safeFileName =
+    file.type === "image/gif" && !/\.gif$/i.test(cleanName)
+      ? `${cleanName}.gif`
+      : cleanName;
 
   const storagePath = [
     user.id,

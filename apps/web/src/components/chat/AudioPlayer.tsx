@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
+import { releaseAudioSessionType, setAudioSessionType } from "@/lib/audio-session";
 import { t } from "@/lib/i18n";
 
 /** "0:07", "2:15" */
@@ -55,6 +56,7 @@ export function AudioPlayer({
 
       if (currentlyPlaying === audio) {
         currentlyPlaying = null;
+        releaseAudioSessionType("playback");
       }
     };
   }, []);
@@ -76,11 +78,27 @@ export function AudioPlayer({
     }
 
     currentlyPlaying = audio;
+    // iPhone: the loudspeaker, not the earpiece (after the mic was used).
+    setAudioSessionType("playback");
 
     try {
       await audio.play();
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      // AbortError: paused or replaced while starting; NotAllowedError:
+      // the browser wants another tap. Only a format it can't decode
+      // makes the clip unplayable.
+      if ((error as { name?: unknown } | null)?.name === "NotSupportedError") {
+        setFailed(true);
+      }
+    }
+  };
+
+  /** Paused or finished: the page's normal audio mode again. */
+  const handleStopped = () => {
+    setIsPlaying(false);
+
+    if (currentlyPlaying === audioRef.current) {
+      releaseAudioSessionType("playback");
     }
   };
 
@@ -110,9 +128,9 @@ export function AudioPlayer({
         src={url ?? undefined}
         preload="metadata"
         onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onPause={handleStopped}
         onEnded={() => {
-          setIsPlaying(false);
+          handleStopped();
           setCurrentTime(0);
         }}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}

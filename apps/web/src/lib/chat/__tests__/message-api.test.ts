@@ -153,6 +153,7 @@ describe("describeMessage", () => {
   it("describes text, photos, files and deleted messages", () => {
     expect(describeMessage(row({ content: "hi" }))).toBe("hi");
     expect(describeMessage(row({ content: null, image_url: "a.png" }))).toBe("📷 Photo");
+    expect(describeMessage(row({ content: null, image_url: "me/chat/x-gif.gif" }))).toBe("GIF");
     expect(describeMessage(row({ content: null, file_name: "a.pdf" }))).toBe("📎 a.pdf");
     expect(describeMessage(row({ deleted_at: "x" }))).toBe("Deleted message");
   });

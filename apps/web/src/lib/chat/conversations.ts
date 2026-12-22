@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import type { ChatTheme } from "@/lib/chat/chat-themes";
+import { loadConversationThemes } from "@/lib/chat/conversation-theme";
 import { stripFormatting } from "@/lib/chat/format";
 import { EMPTY_SETTINGS, loadChatSettings, type ChatSettings } from "@/lib/chat/organize";
 
@@ -100,6 +102,8 @@ export interface ConversationSummary {
   updatedAt: string;
   /** My private mute / archive / pin / folder settings. */
   settings: ChatSettings;
+  /** The chat's look, shared by its members; null = normal. */
+  theme: ChatTheme | null;
 }
 
 export const CONVERSATION_SELECT =
@@ -164,7 +168,7 @@ export async function loadConversationSummaries(
    * 2. Conversation rows + the other members.
    * ---------------------------------------------------------- */
 
-  const [conversationResult, otherMembersResult, overviewResult, settingsById] = await Promise.all([
+  const [conversationResult, otherMembersResult, overviewResult, settingsById, themesById] = await Promise.all([
     supabase
       .from("conversations")
       .select(CONVERSATION_SELECT)
@@ -177,6 +181,7 @@ export async function loadConversationSummaries(
       .neq("user_id", userId),
     supabase.rpc("get_conversation_overview", { p_user_id: userId }),
     loadChatSettings(supabase, userId, conversationIds),
+    loadConversationThemes(supabase, conversationIds),
   ]);
 
   // Unread counts / previews are optional: the list still loads
@@ -274,6 +279,7 @@ export async function loadConversationSummaries(
       lastMessage: toLastMessage(overviewById.get(row.id), userId),
       updatedAt: row.updated_at,
       settings: settingsById.get(row.id) ?? EMPTY_SETTINGS,
+      theme: themesById.get(row.id) ?? null,
     };
   });
 

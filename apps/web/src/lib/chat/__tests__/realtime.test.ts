@@ -7,6 +7,7 @@ import {
 } from "vitest";
 
 import {
+  subscribeToCallSignals,
   subscribeToInbox,
   subscribeToMembershipChanges,
   subscribeToMessages,
@@ -288,5 +289,44 @@ describe("subscribeToMembershipChanges", () => {
     await vi.waitFor(() => {
       expect(subscribeMock).toHaveBeenCalled();
     });
+  });
+});
+
+describe("subscribeToCallSignals", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getSessionMock.mockResolvedValue({
+      data: { session: { access_token: "test-access-token", user: { id: "user-1" } } },
+      error: null,
+    });
+    setAuthMock.mockResolvedValue(undefined);
+  });
+
+  const statusCallback = async () => {
+    subscribeToCallSignals("user-1", vi.fn());
+    await vi.waitFor(() => expect(subscribeMock).toHaveBeenCalled());
+    return subscribeMock.mock.calls[0][0] as (status: string, error?: Error) => void;
+  };
+
+  it("warns when the signalling channel breaks", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const onStatus = await statusCallback();
+
+    onStatus("CHANNEL_ERROR", new Error("socket closed"));
+    onStatus("TIMED_OUT");
+
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
+  it("stays quiet when the channel is ready or closed on purpose (leaving, reload)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const onStatus = await statusCallback();
+
+    onStatus("SUBSCRIBED");
+    onStatus("CLOSED");
+
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

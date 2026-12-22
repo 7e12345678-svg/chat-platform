@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Video, VideoOff } from "lucide-react";
+import { Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Video, VideoOff, Volume2 } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import type { CallSnapshot } from "@/lib/calls/call-controller";
@@ -37,25 +37,45 @@ export function formatCallDuration(totalSeconds: number): string {
     : `${minutes}:${rest}`;
 }
 
-/** Plays a MediaStream in a <video> or <audio> element. */
-export function useStreamRef<T extends HTMLMediaElement>(stream: MediaStream | null) {
+/**
+ * Plays a MediaStream in a <video> or <audio> element.
+ * onBlocked runs when the browser refuses to autoplay sound
+ * (NotAllowedError); playing again from a tap then works.
+ */
+export function useStreamRef<T extends HTMLMediaElement>(
+  stream: MediaStream | null,
+  onBlocked?: () => void,
+) {
   const ref = useRef<T | null>(null);
+  const onBlockedRef = useRef(onBlocked);
 
+  useEffect(() => {
+    onBlockedRef.current = onBlocked;
+  });
+
+  // After every render: the element can appear later than the
+  // stream (the other person starts sharing their screen).
   useEffect(() => {
     const element = ref.current;
 
-    if (!element) {
+    if (!element || element.srcObject === stream) {
       return;
     }
 
     element.srcObject = stream;
 
     if (stream) {
-      void element.play().catch(() => {
-        // Autoplay can be refused until the user interacts.
+      Promise.resolve(element.play()).catch((error: unknown) => {
+        const name = (error as { name?: unknown } | null)?.name;
+
+        // AbortError: a newer stream replaced this one.
+        if (name === "NotAllowedError") {
+          console.warn("[call] the browser blocked autoplay of the call's sound");
+          onBlockedRef.current?.();
+        }
       });
     }
-  }, [stream]);
+  });
 
   return ref;
 }
@@ -85,9 +105,22 @@ function CallOverlayContent({
   onToggleScreenShare,
 }: CallOverlayProps) {
   const [now, setNow] = useState(() => Date.now());
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const blockSound = () => setSoundBlocked(true);
 
-  const remoteVideoRef = useStreamRef<HTMLVideoElement>(call.remoteStream);
-  const remoteAudioRef = useStreamRef<HTMLAudioElement>(call.remoteStream);
+  const remoteVideoRef = useStreamRef<HTMLVideoElement>(call.remoteStream, blockSound);
+  const remoteAudioRef = useStreamRef<HTMLAudioElement>(call.remoteStream, blockSound);
+
+  // A tap is a user gesture: the browser lets the sound play now.
+  const turnOnSound = () => {
+    const players = [remoteAudioRef.current, call.video ? remoteVideoRef.current : null];
+
+    void Promise.all(
+      players.map((player) => (player && player.srcObject ? player.play() : undefined)),
+    )
+      .then(() => setSoundBlocked(false))
+      .catch(() => setSoundBlocked(true));
+  };
   const localVideoRef = useStreamRef<HTMLVideoElement>(
     call.screenSharing ? call.screenStream : call.localStream,
   );
@@ -131,9 +164,13 @@ function CallOverlayContent({
         ? t("Calling…")
         : call.phase === "connecting"
           ? t("Connecting…")
-          : call.phase === "active" && call.connectedAt
-            ? formatCallDuration((now - call.connectedAt) / 1000)
-            : (call.endReason ?? t("Call ended"));
+          : call.phase === "active" && call.reconnecting
+            ? t("Reconnecting…")
+            : call.phase === "active" && call.connectedAt
+              ? formatCallDuration((now - call.connectedAt) / 1000)
+              : call.endReason
+                ? t(call.endReason)
+                : t("Call ended");
 
   return (
     <div
@@ -194,6 +231,16 @@ function CallOverlayContent({
               call.cameraOff && !call.screenSharing ? "opacity-30" : ""
             } ${call.screenSharing ? "object-contain" : "-scale-x-100"}`}
           />
+        )}
+
+        {inCall && soundBlocked && call.remoteStream && (
+          <button
+            type="button"
+            onClick={turnOnSound}
+            className="absolute left-1/2 top-[72%] flex -translate-x-1/2 items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-black shadow-lg"
+          >
+            <Volume2 aria-hidden="true" size={16} /> {t("Tap to turn on sound")}
+          </button>
         )}
 
         {inCall && call.remoteMuted && (
