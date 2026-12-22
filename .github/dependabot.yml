@@ -1,0 +1,29 @@
+# Dependabot: keeps packages up to date and warns about security holes.
+#
+# - Security fixes come as soon as GitHub learns of a hole (turned on
+#   in the repository settings; they don't wait for this schedule).
+# - Other updates come once a week. Minor and patch versions arrive
+#   together in one pull request; a major version gets its own, since
+#   those can need code changes.
+#
+# One entry at the root on purpose: Dependabot reads
+# pnpm-workspace.yaml and updates apps/web/package.json together with
+# the single root pnpm-lock.yaml. An entry per app would leave the
+# lockfile stale, and Vercel's frozen install would then fail.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Phnom_Penh"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "chore(deps)"
