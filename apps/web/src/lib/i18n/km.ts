@@ -220,7 +220,6 @@ export const km: Record<string, string> = {
   "Send message": "ផ្ញើសារ",
   "Attach file": "ភ្ជាប់ឯកសារ",
   "Attach image": "ភ្ជាប់រូបភាព",
-  "Add emoji": "បន្ថែមអារម្មណ៍",
   "Mention someone": "លើកឈ្មោះនរណាម្នាក់",
   "Remove image": "ដករូបភាពចេញ",
   "Remove file": "ដកឯកសារចេញ",
