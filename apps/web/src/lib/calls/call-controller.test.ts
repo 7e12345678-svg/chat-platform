@@ -277,3 +277,49 @@ describe("CallController: in call", () => {
     expect(state().endReason).toBe("Call ended");
   });
 });
+
+describe("CallController: relay servers (TURN)", () => {
+  const RELAY = [{ urls: ["turn:turn.cloudflare.com:3478?transport=udp"], username: "u", credential: "c" }];
+
+  function withLoader(loadIceServers: () => Promise<RTCIceServer[]>) {
+    const configs: RTCConfiguration[] = [];
+    const controller = new CallController({
+      userId: ME,
+      sendSignal: async () => null,
+      onChange: () => undefined,
+      loadIceServers,
+      getUserMedia: async (constraints) => fakeStream(Boolean(constraints.video)),
+      createPeerConnection: (config) => {
+        configs.push(config);
+        return new FakePeer() as unknown as RTCPeerConnection;
+      },
+      ringTimeoutMs: 1000,
+    });
+    return { controller, configs };
+  }
+
+  it("calls through the servers the app hands out", async () => {
+    const { controller, configs } = withLoader(async () => RELAY);
+
+    expect(await controller.start("c1", DARA, false)).toBeNull();
+
+    expect(configs[0].iceServers).toEqual(RELAY);
+  });
+
+  it("answers through them too", async () => {
+    const { controller, configs } = withLoader(async () => RELAY);
+
+    await controller.handleSignal(signal({ payload: { sdp: "remote-offer", video: false } }));
+    await controller.accept();
+
+    expect(configs[0].iceServers).toEqual(RELAY);
+  });
+
+  it("still calls with STUN when loading them fails", async () => {
+    const { controller, configs } = withLoader(() => Promise.reject(new Error("offline")));
+
+    expect(await controller.start("c1", DARA, false)).toBeNull();
+
+    expect(JSON.stringify(configs[0].iceServers)).toContain("stun:");
+  });
+});

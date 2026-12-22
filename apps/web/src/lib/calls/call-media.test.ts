@@ -378,3 +378,37 @@ describe("GroupCallController: dropped connections", () => {
     expect(controller.getSnapshot().peers).toHaveLength(0);
   });
 });
+
+describe("GroupCallController: relay servers (TURN)", () => {
+  it("connects to each person through the servers the app hands out", async () => {
+    const RELAY = [{ urls: ["turn:turn.cloudflare.com:3478?transport=udp"], username: "u", credential: "c" }];
+    const configs: RTCConfiguration[] = [];
+    const sent: OutgoingSignal[] = [];
+    const controller = new GroupCallController({
+      userId: "me",
+      sendSignal: async (signal) => {
+        sent.push(signal);
+        return null;
+      },
+      api: {
+        join: vi.fn(async () => ({ ok: true as const, otherIds: ["ana"] })),
+        heartbeat: vi.fn(async () => true),
+        leave: vi.fn(async () => undefined),
+      },
+      onChange: () => undefined,
+      loadIceServers: async () => RELAY,
+      getUserMedia: async () => fakeStream(["audio"]),
+      createPeerConnection: (config) => {
+        configs.push(config);
+        return new FakePeer() as unknown as RTCPeerConnection;
+      },
+      heartbeatMs: 1000,
+    });
+
+    expect(await controller.join("call-1", "g1", false)).toBeNull();
+    await vi.waitFor(() => expect(sent.some((item) => item.kind === "offer")).toBe(true));
+
+    expect(configs[0].iceServers).toEqual(RELAY);
+    controller.leave();
+  });
+});
