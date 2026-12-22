@@ -87,7 +87,10 @@ export interface GroupCallControllerOptions {
   api: GroupCallApi;
   onChange: (snapshot: GroupCallSnapshot) => void;
   isBusyElsewhere?: () => boolean;
+  /** Fixed servers (tests); otherwise loadIceServers, otherwise STUN only. */
   iceServers?: RTCIceServer[];
+  /** STUN + TURN relays from the app (lib/calls/ice-config). Must not reject. */
+  loadIceServers?: () => Promise<RTCIceServer[]>;
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   getDisplayMedia?: () => Promise<MediaStream>;
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
@@ -326,10 +329,17 @@ export class GroupCallController {
 
     if (!stream) return;
 
+    const iceServers =
+      this.options.iceServers ??
+      (this.options.loadIceServers ? await this.options.loadIceServers().catch(() => getIceServers()) : getIceServers());
+
+    // Left the call while the servers were loading.
+    if (this.snapshot.localStream !== stream) return;
+
     // A reconnect replaces the old connection but keeps its deadline.
     this.closePeer(userId, { keepRecovery: true });
 
-    const config: RTCConfiguration = { iceServers: this.options.iceServers ?? getIceServers() };
+    const config: RTCConfiguration = { iceServers };
     const pc = this.options.createPeerConnection
       ? this.options.createPeerConnection(config)
       : new RTCPeerConnection(config);

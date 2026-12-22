@@ -83,7 +83,7 @@ export function rate(metric: Metric, value: number): Rating {
 const WORDS = new Set(
   (
     "account activity admin api auth avatar blocks calls comments companion conversations cover feed files folders follow friends " +
-    "gif gifs group health heartbeat image like link-preview log login logout members messages mfa mine password performance phone " +
+    "gif gifs group health heartbeat ice-servers image like link-preview log login logout members messages mfa mine password performance phone " +
     "pins polls posts prefs profile providers push reactions read reply reports requests save search session sessions " +
     "settings signal signup stars stories subscribe suggestions theme upload uploads users view"
   ).split(" "),

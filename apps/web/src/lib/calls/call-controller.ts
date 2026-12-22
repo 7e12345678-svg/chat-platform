@@ -134,7 +134,10 @@ export interface CallControllerOptions {
   /** Resolves with an error message, or null. */
   sendSignal: (signal: OutgoingSignal) => Promise<string | null>;
   onChange: (snapshot: CallSnapshot) => void;
+  /** Fixed servers (tests); otherwise loadIceServers, otherwise STUN only. */
   iceServers?: RTCIceServer[];
+  /** STUN + TURN relays from the app (lib/calls/ice-config). Must not reject. */
+  loadIceServers?: () => Promise<RTCIceServer[]>;
   /** Injected in tests. */
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
@@ -284,10 +287,19 @@ export class CallController {
     return openCallMedia(video, { width: 1280, height: 720 }, this.options.getUserMedia);
   }
 
-  private createPeer(stream: MediaStream): RTCPeerConnection {
-    const config: RTCConfiguration = {
-      iceServers: this.options.iceServers ?? getIceServers(),
-    };
+  /** Asked while the microphone opens, so the call doesn't wait for it. */
+  private resolveIceServers(): Promise<RTCIceServer[]> {
+    if (this.options.iceServers) {
+      return Promise.resolve(this.options.iceServers);
+    }
+
+    return this.options.loadIceServers
+      ? this.options.loadIceServers().catch(() => getIceServers())
+      : Promise.resolve(getIceServers());
+  }
+
+  private createPeer(stream: MediaStream, iceServers: RTCIceServer[]): RTCPeerConnection {
+    const config: RTCConfiguration = { iceServers };
 
     const peer = this.options.createPeerConnection
       ? this.options.createPeerConnection(config)
@@ -665,6 +677,7 @@ export class CallController {
       outgoing: true,
     });
 
+    const iceServersReady = this.resolveIceServers();
     let stream: MediaStream;
 
     try {
@@ -675,6 +688,8 @@ export class CallController {
       return describeMediaError(error, video);
     }
 
+    const iceServers = await iceServersReady;
+
     // Cancelled while the permission prompt was open.
     if (this.snapshot.callId !== callId) {
       stream.getTracks().forEach((track) => track.stop());
@@ -684,7 +699,7 @@ export class CallController {
     this.update({ localStream: stream });
 
     try {
-      const peer = this.createPeer(stream);
+      const peer = this.createPeer(stream, iceServers);
       const offer = await peer.createOffer();
       await peer.setLocalDescription(offer);
 
@@ -729,6 +744,7 @@ export class CallController {
     this.clearRingTimer();
     this.update({ phase: "connecting" });
 
+    const iceServersReady = this.resolveIceServers();
     let stream: MediaStream;
 
     try {
@@ -739,6 +755,8 @@ export class CallController {
       return describeMediaError(error, video);
     }
 
+    const iceServers = await iceServersReady;
+
     // The caller hung up while the permission prompt was open.
     if (this.snapshot.callId !== callId) {
       stream.getTracks().forEach((track) => track.stop());
@@ -748,7 +766,7 @@ export class CallController {
     this.update({ localStream: stream });
 
     try {
-      const peer = this.createPeer(stream);
+      const peer = this.createPeer(stream, iceServers);
       await this.applyRemote(peer, { type: "offer", sdp: offerSdp }, callId);
       openVideoSlot(peer);
 

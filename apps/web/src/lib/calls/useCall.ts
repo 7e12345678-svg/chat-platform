@@ -17,6 +17,7 @@ import {
   type GroupCallApi,
   type GroupCallSnapshot,
 } from "./group-call-controller";
+import { loadIceServers } from "./ice-config";
 
 const SIGNAL_URL = "/api/calls/signal";
 
@@ -115,9 +116,13 @@ export function useCall(
       return;
     }
 
+    // Ready before the first call: TURN relays get calls through strict networks.
+    void loadIceServers();
+
     const controller = new CallController({
       userId,
       sendSignal: postSignal,
+      loadIceServers,
       onChange: setCall,
       isBusyElsewhere: () => Boolean(groupRef.current?.busy),
       onCallEnded: (summary) => logCall(summary, onLoggedRef.current),
@@ -126,6 +131,7 @@ export function useCall(
     const group = new GroupCallController({
       userId,
       sendSignal: postSignal,
+      loadIceServers,
       api: groupApi,
       onChange: setGroupCall,
       isBusyElsewhere: () => {
