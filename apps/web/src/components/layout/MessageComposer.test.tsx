@@ -1,5 +1,6 @@
 import {
   afterEach,
+  beforeEach,
   describe,
   expect,
   it,
@@ -17,6 +18,17 @@ import {
   filterMentionCandidates,
   MessageComposer,
 } from "./MessageComposer";
+
+// Every test here: the photo preview needs a blob: URL. jsdom has none,
+// and Vitest's stand-in can't read a jsdom File's bytes from jsdom 31 on.
+beforeEach(() => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("MessageComposer", () => {
   afterEach(() => {
