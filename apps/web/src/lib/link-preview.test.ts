@@ -17,6 +17,11 @@ describe("isPrivateAddress", () => {
     "fd00::1",
     "::ffff:127.0.0.1",
     "::ffff:169.254.169.254",
+    "::ffff:7f00:1",
+    "::7f00:1",
+    "::ffff:0:7f00:1",
+    "2002:7f00:1::",
+    "2001:0:4136:e378:8000:63bf:3fff:fdd2",
     "not-an-ip",
   ])("blocks %s", (address) => {
     expect(isPrivateAddress(address)).toBe(true);
@@ -39,6 +44,8 @@ describe("parsePublicUrl", () => {
     "http://localhost:3000",
     "http://127.0.0.1/",
     "http://[::1]/",
+    "http://[::127.0.0.1]/",
+    "http://[2002:a9fe:a9fe::]/",
     "http://169.254.169.254/latest/meta-data",
     "https://user:pass@example.com",
     "https://example.com:8443/",

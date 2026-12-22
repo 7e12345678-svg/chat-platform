@@ -382,3 +382,14 @@ describe("MessageComposer in a chat that only takes text", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
   });
 });
+
+describe("MessageComposer picker buttons", () => {
+  afterEach(cleanup);
+
+  it("offers stickers and GIFs but no separate emoji picker", () => {
+    render(<MessageComposer onSendMessage={vi.fn()} onSendSticker={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Stickers and GIFs" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add emoji" })).toBeNull();
+  });
+});

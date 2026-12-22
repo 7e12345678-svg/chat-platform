@@ -436,7 +436,7 @@ describe("/auth/signup", () => {
 
   fetchMock.mockRestore();
 });
-​​it("renders the premium signup branding and welcome content", () => {
+it("renders the premium signup branding and welcome content", () => {
   render(<SignupPage />);
 
   expect(screen.getAllByText("Chat Platform").length).toBeGreaterThan(0);

@@ -4,7 +4,7 @@ import Image from "next/image";
 
 import { GifMaker, LocationDialog, PollDialog, StickerPicker } from "@/components/app/parts";
 import type { MessageLocation } from "@/lib/chat/location";
-import { ArrowUp, ChartBar, FileText, MapPin, Mic, Paperclip, SendHorizontal, Smile, Sticker, Trash2, X } from "lucide-react";
+import { ArrowUp, ChartBar, FileText, MapPin, Mic, Paperclip, SendHorizontal, Sticker, Trash2, X } from "lucide-react";
 
 import {
   ATTACHMENT_ACCEPT,
@@ -114,63 +114,6 @@ export interface MessageComposerProps {
 const MIN_TEXTAREA_HEIGHT = 44;
 const MAX_TEXTAREA_HEIGHT = 140;
 
-
-const emojis = [
-  "😀",
-  "😂",
-  "😍",
-  "👍",
-  "❤️",
-  "🎉",
-  "🔥",
-  "🙏",
-  "🫢",
-  "😞",
-  "💋",
-  "🙁",
-  "😏",
-  "👀",
-  "👽",
-  "🥶",
-  "🤯",
-  "😱",
-  "😴",
-  "🤩",
-  "🫶🏻",
-  "🙀",
-  "😽",
-  "🫩",
-  "🙄",
-  "😯",
-  "🩷",
-  "🧡",
-  "💛",
-  "💚",
-  "🩵",
-  "💙",
-  "💜",
-  "🖤",
-  "🩶",
-  "🤍",
-  "🤎",
-  "💔",
-  "❤️‍🔥",
-  "❤️‍🩹",
-  "💞",
-  "💗",
-  "💖",
-  "😹",
-  "🥺",
-  "🌱",
-  "🌿",
-  "☘️",
-  "🍀",
-  "💧",
-  "🌨",
-  "⛈",
-  "🌏",
-];
-
 /* ============================================================
  * COMPONENT
  * ============================================================ */
@@ -201,7 +144,6 @@ export function MessageComposer({
    * ---------------------------------------------------------- */
 
   const [message, setMessage] = useState("");
-  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -225,7 +167,6 @@ export function MessageComposer({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const emojiPickerRef = useRef<HTMLDivElement | null>(null);
 
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
@@ -333,7 +274,6 @@ export function MessageComposer({
 
     setMessage("");
     clearSelectedFile();
-    setShowEmojiPicker(false);
     stopTyping();
   };
 
@@ -515,34 +455,6 @@ export function MessageComposer({
   }, [reachedVoiceLimit]);
 
   /* ----------------------------------------------------------
-   * ADD EMOJI
-   *
-   * Inserts the emoji at the cursor, keeps focus in the
-   * textarea, and restarts the typing idle timer.
-   * ---------------------------------------------------------- */
-
-  const handleAddEmoji = (emoji: string) => {
-    const textarea = textareaRef.current;
-
-    const selectionStart = textarea?.selectionStart ?? message.length;
-    const selectionEnd = textarea?.selectionEnd ?? message.length;
-
-    const nextMessage =
-      message.slice(0, selectionStart) + emoji + message.slice(selectionEnd);
-
-    const nextCursor = selectionStart + emoji.length;
-
-    setMessage(nextMessage);
-    setShowEmojiPicker(false);
-    markTyping();
-
-    requestAnimationFrame(() => {
-      textarea?.focus();
-      textarea?.setSelectionRange(nextCursor, nextCursor);
-    });
-  };
-
-  /* ----------------------------------------------------------
    * RESET TEXTAREA HEIGHT
    * ---------------------------------------------------------- */
 
@@ -562,39 +474,6 @@ export function MessageComposer({
       }
     };
   }, []);
-
-  /* ----------------------------------------------------------
-   * CLOSE EMOJI PICKER ON OUTSIDE CLICK / ESCAPE
-   * ---------------------------------------------------------- */
-
-  useEffect(() => {
-    if (!showEmojiPicker) {
-      return;
-    }
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (
-        emojiPickerRef.current &&
-        !emojiPickerRef.current.contains(event.target as Node)
-      ) {
-        setShowEmojiPicker(false);
-      }
-    };
-
-    const handleEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setShowEmojiPicker(false);
-      }
-    };
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleEscape);
-
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [showEmojiPicker]);
 
   /* ==========================================================
    * CLEANUP IMAGE PREVIEW URL
@@ -918,95 +797,8 @@ export function MessageComposer({
             "
           />
 
-          {/* --------------------------------------------------
-           * EMOJI BUTTON + PICKER
-           * -------------------------------------------------- */}
-
-          <div ref={emojiPickerRef} className="relative mb-1 ml-1 shrink-0 sm:ml-2">
-            <button
-              type="button"
-              onClick={() => setShowEmojiPicker((value) => !value)}
-              aria-label={t("Add emoji")}
-              title={t("Add emoji")}
-              className="
-                flex
-                h-8
-                w-8
-                items-center
-                justify-center
-                rounded-lg
-                text-lg
-                text-(--text-secondary)
-                transition-all
-                duration-150
-                hover:scale-105
-                hover:bg-(--surface-hover)
-                hover:text-(--text-primary)
-                active:scale-95
-              "
-            >
-              <Smile aria-hidden="true" size={22} />
-            </button>
-
-            {/* ------------------------------------------------
-             * EMOJI PICKER
-             * ------------------------------------------------ */}
-
-            {showEmojiPicker && (
-              <div
-                className="
-                absolute
-                bottom-11
-                right-0
-                z-50
-                grid
-                w-70
-                grid-cols-8
-                gap-1
-                rounded-xl
-                border
-                border-(--border)
-                bg-(--surface)
-                p-3
-                shadow-xl
-                animate-in
-                fade-in
-                zoom-in-95
-                slide-in-from-bottom-2
-                duration-150
-                "
-              >
-
-                {emojis.map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => handleAddEmoji(emoji)}
-                    aria-label={`Add ${emoji}`}
-                    className="
-                      flex
-                      h-8
-                      w-8
-                      items-center
-                      justify-center
-                      rounded-lg
-                      text-lg
-                      transition-all 
-                      duration-150
-                      hover:scale-110
-                      hover:bg-(--surface-hover)
-                      active:scale-95
-                    "
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
           {onSendSticker && (
-            <div className="relative mb-1 ml-1 shrink-0">
+            <div className="relative mb-1 ml-1 shrink-0 sm:ml-2">
               <button
                 type="button"
                 onClick={() => setShowStickers((value) => !value)}

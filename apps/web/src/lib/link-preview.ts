@@ -48,10 +48,15 @@ for (const [network, prefix] of [
   blocked.addSubnet(network, prefix, "ipv4");
 }
 
+// Forms that carry an IPv4 address inside an IPv6 one (old
+// IPv4-compatible ::a.b.c.d, SIIT, 6to4, Teredo) are blocked
+// whole: they could reach a private IPv4 host through a relay.
 for (const [network, prefix] of [
-  ["::", 128],
-  ["::1", 128],
+  ["::", 96],
+  ["::ffff:0:0:0", 96],
   ["64:ff9b::", 96],
+  ["2001::", 32],
+  ["2002::", 16],
   ["100::", 64],
   ["2001:db8::", 32],
   ["fc00::", 7],
