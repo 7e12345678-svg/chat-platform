@@ -181,8 +181,7 @@ html {
  * screen tall: the page itself must not scroll or bounce, or
  * iOS drags the whole app and shows black above / below it.
  * Lists inside the app keep scrolling. AppShell pins itself to
- * the screen (fixed inset-0); don't pin the body instead: an
- * iPhone Home Screen app then opens with a gap at the bottom.
+ * the screen (fixed inset-0).
  */
 html.app-page-locked,
 html.app-page-locked body {
@@ -190,6 +189,21 @@ html.app-page-locked body {
   min-height: 0;
   overflow: hidden;
   overscroll-behavior: none;
+}
+
+/*
+ * An iPhone Home Screen app (viewport-fit=cover, see-through
+ * status bar) opens a status bar shorter than the screen, and
+ * iOS only grows it to the whole screen when the page is that
+ * tall. At 100% the page keeps it short: an empty strip under
+ * the tab bar. In a browser tab 100vh can be taller than what
+ * shows (address bar), so this is for installed apps only.
+ */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html.app-page-locked,
+  html.app-page-locked body {
+    height: 100vh;
+  }
 }
 
 /* iOS zooms into fields with text under 16px when they get focus. */
