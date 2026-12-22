@@ -25,6 +25,15 @@ export interface AudioPlayerProps {
 /** Only one clip plays at a time across the page. */
 let currentlyPlaying: HTMLAudioElement | null = null;
 
+/** This clip plays now: any other one stops. */
+function claimPlayback(audio: HTMLAudioElement) {
+  if (currentlyPlaying && currentlyPlaying !== audio) {
+    currentlyPlaying.pause();
+  }
+
+  currentlyPlaying = audio;
+}
+
 /**
  * Compact player for voice messages and audio files:
  * play/pause, a seek bar and the time.
@@ -41,6 +50,34 @@ export function AudioPlayer({
   const [currentTime, setCurrentTime] = useState(0);
   const [mediaDuration, setMediaDuration] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
+  /** The clip downloaded whole, when streaming it failed. */
+  const [copyUrl, setCopyUrl] = useState<string | null>(null);
+  const [playRequested, setPlayRequested] = useState(false);
+  /** The link a whole copy was already tried for. */
+  const copiedForRef = useRef<string | null>(null);
+
+  // A new link (messages are refreshed): a fresh start.
+  const [shownUrl, setShownUrl] = useState(url);
+
+  if (url !== shownUrl) {
+    setShownUrl(url);
+    setFailed(false);
+    setCopyUrl(null);
+    setPlayRequested(false);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (copyUrl) URL.revokeObjectURL(copyUrl);
+    };
+  }, [copyUrl]);
+
+  // The whole copy is ready: play it if that was asked for.
+  useEffect(() => {
+    if (copyUrl && playRequested) {
+      audioRef.current?.play().catch(() => undefined);
+    }
+  }, [copyUrl, playRequested]);
 
   const knownDuration = durationMs ? durationMs / 1000 : null;
   const duration =
@@ -73,11 +110,8 @@ export function AudioPlayer({
       return;
     }
 
-    if (currentlyPlaying && currentlyPlaying !== audio) {
-      currentlyPlaying.pause();
-    }
-
-    currentlyPlaying = audio;
+    claimPlayback(audio);
+    setPlayRequested(true);
     // iPhone: the loudspeaker, not the earpiece (after the mic was used).
     setAudioSessionType("playback");
 
@@ -88,8 +122,40 @@ export function AudioPlayer({
       // the browser wants another tap. Only a format it can't decode
       // makes the clip unplayable.
       if ((error as { name?: unknown } | null)?.name === "NotSupportedError") {
-        setFailed(true);
+        void handleError();
       }
+    }
+  };
+
+  /**
+   * Streaming failed. Chrome (Android, computers) can't seek inside
+   * the WebM files newer iPhones record (no length, no index), so
+   * once, the clip is downloaded whole and played from memory.
+   * Only when that fails too is it unplayable.
+   */
+  const handleError = async () => {
+    if (!url || copiedForRef.current === url) {
+      setFailed(true);
+      return;
+    }
+
+    copiedForRef.current = url;
+
+    try {
+      const response = await fetch(url);
+
+      if (!response.ok) {
+        throw new Error(`Audio download failed: ${response.status}`);
+      }
+
+      const blob = await response.blob();
+
+      if (copiedForRef.current === url) {
+        setCopyUrl(URL.createObjectURL(blob));
+      }
+    } catch (error) {
+      console.warn("[audio] could not download the clip:", error);
+      setFailed(true);
     }
   };
 
@@ -125,8 +191,11 @@ export function AudioPlayer({
     >
       <audio
         ref={audioRef}
-        src={url ?? undefined}
-        preload="metadata"
+        src={copyUrl ?? url ?? undefined}
+        // A voice message's length is known: nothing is downloaded
+        // until it is played. ("metadata" also breaks iPhone WebM
+        // clips in Chrome: it can't seek back to their start.)
+        preload={knownDuration ? "none" : "metadata"}
         onPlay={() => setIsPlaying(true)}
         onPause={handleStopped}
         onEnded={() => {
@@ -135,7 +204,7 @@ export function AudioPlayer({
         }}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
         onLoadedMetadata={(event) => setMediaDuration(event.currentTarget.duration)}
-        onError={() => setFailed(true)}
+        onError={() => void handleError()}
       />
 
       <button

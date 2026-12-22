@@ -21,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   delete (navigator as Nav).audioSession;
 });
 
@@ -69,6 +70,7 @@ describe("AudioPlayer", () => {
   });
 
   it("says so when the format can't be played", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
     playSpy.mockRejectedValueOnce(mediaError("NotSupportedError"));
     render(<AudioPlayer url="https://x.test/v.webm" durationMs={3000} voice />);
 
@@ -89,5 +91,71 @@ describe("AudioPlayer", () => {
 
     fireEvent.ended(container.querySelector("audio")!);
     expect((navigator as Nav).audioSession?.type).toBe("auto");
+  });
+
+  it("loads a voice message only when it is played (its length is known)", () => {
+    const { container, rerender } = render(<AudioPlayer url="https://x.test/v.webm" durationMs={3000} voice />);
+    expect(container.querySelector("audio")).toHaveAttribute("preload", "none");
+
+    // An audio file needs its length from the file itself.
+    rerender(<AudioPlayer url="https://x.test/song.mp3" name="song.mp3" />);
+    expect(container.querySelector("audio")).toHaveAttribute("preload", "metadata");
+  });
+
+  it("downloads the clip whole and plays it from memory when streaming it fails", async () => {
+    // Chrome can't seek in some iPhone (Safari) WebM recordings it streams.
+    const fetchMock = vi.fn(async () => new Response(new Blob(["webm"], { type: "audio/webm" })));
+    vi.stubGlobal("fetch", fetchMock);
+    URL.createObjectURL = vi.fn(() => "blob:voice");
+    URL.revokeObjectURL = vi.fn();
+    const { container } = render(<AudioPlayer url="https://x.test/v.webm" durationMs={3000} voice />);
+
+    await act(async () => {
+      fireEvent.click(playButton());
+    });
+    await act(async () => {
+      fireEvent.error(container.querySelector("audio")!);
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith("https://x.test/v.webm");
+    expect(container.querySelector("audio")).toHaveAttribute("src", "blob:voice");
+    expect(playSpy).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Can't play this audio/i)).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it("says it can't play only when the downloaded copy fails too", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["x"]))));
+    URL.createObjectURL = vi.fn(() => "blob:voice");
+    URL.revokeObjectURL = vi.fn();
+    const { container } = render(<AudioPlayer url="https://x.test/v.webm" durationMs={3000} voice />);
+
+    await act(async () => {
+      fireEvent.click(playButton());
+    });
+    await act(async () => {
+      fireEvent.error(container.querySelector("audio")!);
+    });
+    await act(async () => {
+      fireEvent.error(container.querySelector("audio")!);
+    });
+
+    expect(screen.getByText(/Can't play this audio/i)).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it("can play again once a new link for the clip arrives", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
+    playSpy.mockRejectedValueOnce(mediaError("NotSupportedError"));
+    const { rerender } = render(<AudioPlayer url="https://x.test/v.webm?token=1" durationMs={3000} voice />);
+
+    await act(async () => {
+      fireEvent.click(playButton());
+    });
+    expect(screen.getByText(/Can't play this audio/i)).toBeInTheDocument();
+
+    rerender(<AudioPlayer url="https://x.test/v.webm?token=2" durationMs={3000} voice />);
+    expect(screen.queryByText(/Can't play this audio/i)).not.toBeInTheDocument();
+    expect(playButton()).toBeEnabled();
   });
 });
