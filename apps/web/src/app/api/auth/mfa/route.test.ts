@@ -2,9 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetRateLimits } from "@/lib/rate-limit";
+import { resetFakeSharedRateLimit } from "@/test/fakeSharedRateLimit";
 
 const mockServerClient = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: mockServerClient }));
+vi.mock("@/lib/rate-limit-store", async () => ({
+  hitSharedRateLimit: (await import("@/test/fakeSharedRateLimit")).fakeHitSharedRateLimit,
+}));
 
 import { POST as LOGIN } from "../login/route";
 import { GET, POST } from "./route";
@@ -44,6 +48,7 @@ const post = (body: unknown) =>
 beforeEach(() => {
   vi.clearAllMocks();
   resetRateLimits();
+  resetFakeSharedRateLimit();
 });
 
 describe("/api/auth/mfa", () => {
@@ -80,6 +85,15 @@ describe("/api/auth/mfa", () => {
     useAuth({ factors: VERIFIED, codeOk: false });
     for (let i = 0; i < 10; i += 1) await post({ action: "verify", code: "000000" });
     expect((await post({ action: "verify", code: "000000" })).status).toBe(429);
+  });
+
+  it("keeps limiting code guesses when they land on other servers", async () => {
+    const mfa = useAuth({ factors: VERIFIED, codeOk: false });
+    for (let i = 0; i < 10; i += 1) await post({ action: "verify", code: "000000" });
+
+    resetRateLimits(); // the next guess reaches a fresh server
+    expect((await post({ action: "verify", code: "000000" })).status).toBe(429);
+    expect(mfa.challengeAndVerify).toHaveBeenCalledTimes(10);
   });
 });
 

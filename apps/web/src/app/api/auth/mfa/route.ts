@@ -7,7 +7,7 @@ import {
   verifiedTotpFactorId,
 } from "@/lib/auth/mfa";
 import { forgetCheckedSessions } from "@/lib/auth/requireUser";
-import { rateLimitResponse } from "@/lib/rate-limit";
+import { sharedRateLimitResponse } from "@/lib/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 function jsonError(message: string, status: number) {
@@ -119,7 +119,8 @@ export async function POST(request: Request) {
     return jsonError("Enter the 6-digit code from your app", 400);
   }
 
-  const limited = rateLimitResponse("mfa", user.id);
+  // Shared by all servers, so codes can't be guessed by spreading tries.
+  const limited = await sharedRateLimitResponse("mfa", user.id);
 
   if (limited) {
     return limited;

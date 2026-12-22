@@ -1,6 +1,18 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { checkRateLimit, rateLimitResponse, resetRateLimits } from "./rate-limit";
+vi.mock("@/lib/rate-limit-store", () => ({ hitSharedRateLimit: vi.fn() }));
+
+import { hitSharedRateLimit } from "@/lib/rate-limit-store";
+
+import {
+  checkRateLimit,
+  checkSharedRateLimit,
+  rateLimitResponse,
+  resetRateLimits,
+  sharedRateLimitResponse,
+} from "./rate-limit";
+
+const sharedCounter = vi.mocked(hitSharedRateLimit);
 
 beforeEach(resetRateLimits);
 
@@ -41,5 +53,60 @@ describe("checkRateLimit", () => {
     expect(response?.status).toBe(429);
     expect(response?.headers.get("Retry-After")).toBeTruthy();
     expect((await response!.json()).message).toMatch(/Too many requests/);
+  });
+});
+
+describe("checkSharedRateLimit", () => {
+  beforeEach(() => {
+    sharedCounter.mockReset();
+  });
+
+  it("asks the shared counter with the rule's limit and window", async () => {
+    sharedCounter.mockResolvedValue(0);
+
+    expect(await checkSharedRateLimit("phoneCode", "+85512345678")).toBe(0);
+    expect(sharedCounter).toHaveBeenCalledWith("phoneCode:+85512345678", 5, 60 * 60_000);
+  });
+
+  it("refuses when the shared counter is full, though this server has seen nothing", async () => {
+    sharedCounter.mockResolvedValue(1200);
+
+    expect(await checkSharedRateLimit("phoneCode", "+85512345678")).toBe(1200);
+  });
+
+  it("refuses from memory, without asking the database, once this server alone is over the limit", async () => {
+    sharedCounter.mockResolvedValue(0);
+
+    for (let i = 0; i < 10; i += 1) {
+      expect(await checkSharedRateLimit("mfa", "u1")).toBe(0);
+    }
+
+    sharedCounter.mockClear();
+
+    expect(await checkSharedRateLimit("mfa", "u1")).toBeGreaterThan(0);
+    expect(sharedCounter).not.toHaveBeenCalled();
+  });
+
+  it("falls back to this server's memory when the counter can't answer", async () => {
+    sharedCounter.mockResolvedValue(null);
+
+    for (let i = 0; i < 5; i += 1) {
+      expect(await checkSharedRateLimit("password", "u1")).toBe(0);
+    }
+
+    expect(await checkSharedRateLimit("password", "u1")).toBeGreaterThan(0);
+  });
+
+  it("answers 429 with Retry-After, or null when the request may go ahead", async () => {
+    sharedCounter.mockResolvedValue(30);
+
+    const response = await sharedRateLimitResponse("mfa", "u1");
+
+    expect(response?.status).toBe(429);
+    expect(response?.headers.get("Retry-After")).toBe("30");
+    expect((await response?.json()).message).toMatch(/Try again in 30 seconds/);
+
+    sharedCounter.mockResolvedValue(0);
+    expect(await sharedRateLimitResponse("mfa", "u2")).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { hasPassword, NewPasswordSchema, verifyPassword } from "@/lib/account";
 import { requireUser } from "@/lib/auth/requireUser";
-import { rateLimitResponse } from "@/lib/rate-limit";
+import { sharedRateLimitResponse } from "@/lib/rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
 function jsonError(message: string, status: number) {
@@ -24,7 +24,8 @@ export async function POST(request: Request) {
     return jsonError("Authentication required", 401);
   }
 
-  const limited = rateLimitResponse("password", user.id);
+  // Shared by all servers: guards the current-password check.
+  const limited = await sharedRateLimitResponse("password", user.id);
 
   if (limited) {
     return limited;
