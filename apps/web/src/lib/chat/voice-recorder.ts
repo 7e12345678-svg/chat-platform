@@ -2,12 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { releaseAudioSessionType, setAudioSessionType } from "@/lib/audio-session";
+
 /* ============================================================
  * VOICE MESSAGE RECORDING (MediaRecorder)
  *
- * Chrome/Edge record WebM/Opus, Safari MP4/AAC, Firefox
- * Ogg/Opus. The file type sent to the server is the base type
- * without codecs (e.g. "audio/webm").
+ * MP4/AAC first: it plays in every browser, older iPhones
+ * included, while iPhones can't (or only recently can) play
+ * WebM. Safari and Chrome 126+ record AAC; older Chrome/Edge
+ * fall back to WebM/Opus, Firefox to Ogg/Opus. Plain
+ * "audio/mp4" comes after WebM because Chrome records Opus
+ * inside it. The file type sent to the server is the base
+ * type without codecs (e.g. "audio/mp4").
+ *
+ * The recording is one piece, handed over when it stops:
+ * Safari's chunked (timeslice) MP4 can come out broken.
  * ============================================================ */
 
 export const MAX_VOICE_DURATION_MS = 5 * 60 * 1000;
@@ -16,6 +25,7 @@ export const MAX_VOICE_DURATION_MS = 5 * 60 * 1000;
 export const MIN_VOICE_DURATION_MS = 500;
 
 const MIME_CANDIDATES = [
+  "audio/mp4;codecs=mp4a.40.2",
   "audio/webm;codecs=opus",
   "audio/webm",
   "audio/mp4",
@@ -97,6 +107,8 @@ export function useVoiceRecorder() {
     streamRef.current = null;
     recorderRef.current = null;
     chunksRef.current = [];
+    // Microphone off: iPhones play voice messages loud again.
+    releaseAudioSessionType("play-and-record");
     setIsRecording(false);
     setElapsedMs(0);
   };
@@ -117,11 +129,14 @@ export function useVoiceRecorder() {
 
     let stream: MediaStream;
 
+    setAudioSessionType("play-and-record");
+
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
     } catch (error) {
+      releaseAudioSessionType("play-and-record");
       return describeMicError(error);
     }
 
@@ -133,6 +148,7 @@ export function useVoiceRecorder() {
       recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     } catch {
       stream.getTracks().forEach((track) => track.stop());
+      releaseAudioSessionType("play-and-record");
       return "Could not start recording.";
     }
 
@@ -146,7 +162,7 @@ export function useVoiceRecorder() {
       }
     };
 
-    recorder.start(250);
+    recorder.start();
     startedAtRef.current = Date.now();
     setIsRecording(true);
     setElapsedMs(0);
@@ -211,6 +227,10 @@ export function useVoiceRecorder() {
       }
 
       streamRef.current?.getTracks().forEach((track) => track.stop());
+
+      if (streamRef.current) {
+        releaseAudioSessionType("play-and-record");
+      }
 
       if (timerRef.current) {
         clearInterval(timerRef.current);

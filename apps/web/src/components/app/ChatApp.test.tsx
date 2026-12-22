@@ -204,6 +204,38 @@ describe("ChatApp on a phone", () => {
   });
 });
 
+describe("ChatApp: chat info on a phone (⋮)", () => {
+  beforeEach(() => setScreen("phone"));
+
+  it("opens the chat's info from ⋮ and closes it again", async () => {
+    render(<ChatApp />);
+    await userEvent.click(await chatRow("Dara"));
+
+    expect(screen.queryByRole("heading", { name: "Conversation Info" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "More conversation options" }));
+    expect(await screen.findByRole("heading", { name: "Conversation Info" })).toBeTruthy();
+    // Block / report are reachable on a phone now.
+    expect(screen.getByRole("button", { name: /Block/ })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Close conversation info" }));
+    expect(screen.queryByRole("heading", { name: "Conversation Info" })).toBeNull();
+  });
+
+  it("closes the info when going back to the list", async () => {
+    render(<ChatApp />);
+    await userEvent.click(await chatRow("Dara"));
+    await userEvent.click(screen.getByRole("button", { name: "More conversation options" }));
+    await screen.findByRole("heading", { name: "Conversation Info" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Close conversation info" }));
+    await userEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
+    await userEvent.click(await chatRow("Sok"));
+
+    expect(screen.queryByRole("heading", { name: "Conversation Info" })).toBeNull();
+  });
+});
+
 describe("ChatApp with a bad connection", () => {
   beforeEach(() => setScreen("phone"));
 
@@ -613,5 +645,114 @@ describe("ChatApp and the AI to chat with", () => {
       expect(typingShown()).toBe(false);
       vi.useRealTimers();
     });
+  });
+});
+
+describe("ChatApp: chat themes", () => {
+  beforeEach(() => setScreen("phone"));
+
+  const themeLine = (conversationId: string, theme: string | null) => ({
+    id: "55555555-5555-4555-8555-555555555555",
+    conversation_id: conversationId,
+    sender_id: DARA,
+    content: theme ? "changed the theme" : "reset the theme",
+    image_url: null,
+    status: "read",
+    created_at: new Date().toISOString(),
+    call_info: { event: "theme", theme },
+  });
+
+  it("sets a theme for the chat from ⋮ → Theme", async () => {
+    replies["PUT /api/conversations/c1/theme"] = () =>
+      json({ theme: { id: "ocean", accent: null, backgroundUrl: null }, message: null });
+
+    const { container } = render(<ChatApp />);
+    await userEvent.click(await chatRow("Dara"));
+    await userEvent.click(screen.getByRole("button", { name: "More conversation options" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Theme" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Ocean" }));
+    await userEvent.click(screen.getByRole("button", { name: "Set theme" }));
+
+    expect(JSON.parse(String(bodies.get("PUT /api/conversations/c1/theme")))).toEqual({ theme: "ocean" });
+    await waitFor(() =>
+      expect(container.querySelector('section[data-chat-theme="ocean"]')).not.toBeNull(),
+    );
+    expect(screen.queryByRole("dialog", { name: "Theme" })).toBeNull();
+  });
+
+  it("shows the other person's new theme at once in the open chat", async () => {
+    replies["GET /api/conversations/c1/theme"] = () => json({ theme: { id: "berry", accent: null, backgroundUrl: null } });
+
+    const { container } = render(<ChatApp />);
+    await userEvent.click(await chatRow("Dara"));
+    await waitFor(() => expect(realtime.open.has("c1")).toBe(true));
+
+    act(() => {
+      realtime.open.get("c1")?.(themeLine("c1", "berry"));
+    });
+
+    await waitFor(() =>
+      expect(container.querySelector('section[data-chat-theme="berry"]')).not.toBeNull(),
+    );
+    expect(await screen.findByText("Dara changed the theme")).toBeTruthy();
+  });
+
+  it("doesn't treat a theme change in another chat like a new message", async () => {
+    replies["GET /api/conversations/c2/theme"] = () => json({ theme: { id: "gold", accent: null, backgroundUrl: null } });
+
+    render(<ChatApp />);
+    const sokRow = await chatRow("Sok");
+    await waitFor(() => expect(realtime.inbox).not.toBeNull());
+    requests.length = 0;
+
+    act(() => {
+      realtime.inbox?.(themeLine("c2", "gold"));
+    });
+
+    await waitFor(() => expect(requests).toContain("GET /api/conversations/c2/theme"));
+    // No sound, no unread badge, and the list still shows the last real message.
+    expect(playSound).not.toHaveBeenCalled();
+    expect(sokRow.textContent).toContain("Hi from Sok");
+    expect(sokRow.textContent).not.toMatch(/\b1\b/);
+  });
+});
+
+describe("ChatApp: my own GIFs", () => {
+  beforeEach(() => setScreen("desktop"));
+
+  const GIF_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const gifUrl = "https://x.supabase.co/storage/v1/object/sign/message-images/u/c1/a-gif.gif?token=t";
+
+  it("sends one of my GIFs as a photo in the chat", async () => {
+    replies["GET /api/gifs/mine"] = () => json({ gifs: [{ id: GIF_ID, url: "https://signed.test/mine.gif" }] });
+    replies["POST /api/conversations/c1/gif"] = () => json({ path: `${ME}/c1/copy-gif.gif` });
+    replies["POST /api/conversations/c1/messages"] = () =>
+      json({ id: "sent-gif", sender: "me", senderId: ME, text: "", imageUrl: gifUrl, createdAt: new Date().toISOString(), status: "sent" });
+
+    render(<ChatApp />);
+    await waitFor(() => expect(messageBoxes()).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: "Stickers and GIFs" }));
+    await userEvent.click(await screen.findByRole("button", { name: "GIFs" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Send my GIF 1" }));
+
+    await waitFor(() => expect(requests).toContain("POST /api/conversations/c1/messages"));
+    expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/gif")))).toEqual({ gifId: GIF_ID });
+    expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/messages")))).toEqual({ imagePath: `${ME}/c1/copy-gif.gif` });
+    await waitFor(() => expect(document.querySelector(`img[src="${gifUrl}"]`)).toBeTruthy());
+  });
+
+  it("saves a GIF someone sent to my GIFs", async () => {
+    replies["GET /api/conversations/c1/messages"] = () =>
+      json([{ id: "77777777-7777-4777-8777-777777777777", sender: "other", senderId: DARA, text: "", imageUrl: gifUrl, createdAt: "2026-12-20T08:00:00.000Z", status: "read" }], { hasMore: false, pinned: [] });
+    replies["POST /api/gifs/mine"] = () => json({ gif: { id: GIF_ID, url: "https://signed.test/mine.gif" } });
+
+    render(<ChatApp />);
+    await waitFor(() => expect(document.querySelector(`img[src="${gifUrl}"]`)).toBeTruthy());
+    await userEvent.click(screen.getAllByRole("button", { name: "Message options" })[0]);
+    await userEvent.click(await screen.findByRole("button", { name: /Save GIF/ }));
+
+    await waitFor(() => expect(requests).toContain("POST /api/gifs/mine"));
+    expect(JSON.parse(String(bodies.get("POST /api/gifs/mine")))).toEqual({ messageId: "77777777-7777-4777-8777-777777777777" });
+    expect(await screen.findByText("Saved to My GIFs")).toBeTruthy();
   });
 });

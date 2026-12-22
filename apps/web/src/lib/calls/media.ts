@@ -7,6 +7,75 @@
  * voice call (an empty "sendrecv" video transceiver).
  * ============================================================ */
 
+export type GetUserMedia = (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+
+function namedError(name: string, message: string): Error {
+  return Object.assign(new Error(message), { name });
+}
+
+/**
+ * Microphone (and the front camera for video) for a call.
+ * Without getUserMedia (tests inject one), the browser's,
+ * with a named error where it can't work: http:// pages
+ * (InsecureContextError) or no API at all (NotSupportedError).
+ */
+export function openCallMedia(
+  video: boolean,
+  size: { width: number; height: number },
+  getUserMedia?: GetUserMedia,
+): Promise<MediaStream> {
+  let open = getUserMedia;
+
+  if (!open) {
+    // Browsers hide navigator.mediaDevices on http:// pages.
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+      return Promise.reject(namedError("InsecureContextError", "Not a secure context"));
+    }
+
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      return Promise.reject(namedError("NotSupportedError", "getUserMedia is not available"));
+    }
+
+    open = (constraints) => navigator.mediaDevices.getUserMedia(constraints);
+  }
+
+  return open({
+    audio: { echoCancellation: true, noiseSuppression: true },
+    video: video
+      ? { width: { ideal: size.width }, height: { ideal: size.height }, facingMode: { ideal: "user" } }
+      : false,
+  });
+}
+
+/** What went wrong opening the camera / microphone, for people. */
+export function describeMediaError(error: unknown, video: boolean): string {
+  const name = (error as { name?: unknown } | null)?.name;
+
+  if (name === "InsecureContextError") {
+    return "Calls need a secure connection. Open the app with https:// (or on localhost) to use the microphone.";
+  }
+
+  if (name === "NotSupportedError") {
+    return "This browser can't make calls. Try the latest Chrome, Safari or Firefox.";
+  }
+
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    return video
+      ? "Camera or microphone access is blocked. Allow it for this site in your browser settings, then try again."
+      : "Microphone access is blocked. Allow it for this site in your browser settings, then try again.";
+  }
+
+  if (name === "NotFoundError" || name === "OverconstrainedError") {
+    return video ? "No camera or microphone found." : "No microphone found.";
+  }
+
+  if (name === "NotReadableError") {
+    return "Your camera or microphone is being used by another app.";
+  }
+
+  return "Could not access your camera or microphone.";
+}
+
 /** Media state each side tells the other ("state" signal). */
 export interface MediaState {
   muted: boolean;

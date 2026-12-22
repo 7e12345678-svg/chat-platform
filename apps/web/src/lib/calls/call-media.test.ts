@@ -314,3 +314,67 @@ describe("GroupCallController", () => {
     expect(await controller.join("call-1", "g1", false)).toBe("You are already in a call.");
   });
 });
+
+/* ------------------------------------------------------------
+ * Group calls: a dropped connection is not the end
+ * ------------------------------------------------------------ */
+
+function dropTo(peer: FakePeer, state: "disconnected" | "failed" | "connected") {
+  peer.connectionState = state;
+  peer.onconnectionstatechange?.();
+}
+
+describe("GroupCallController: dropped connections", () => {
+  it("keeps the person and offers again (I called them) when the connection fails", async () => {
+    const { controller, sent, peers } = setupGroup("me", ["ana"]);
+    await controller.join("call-1", "g1", false);
+    await vi.waitFor(() => expect(sent.filter((item) => item.kind === "offer")).toHaveLength(1));
+    peers[0].connect();
+
+    dropTo(peers[0], "failed");
+
+    expect(controller.getSnapshot().peers).toMatchObject([{ userId: "ana", connected: false }]);
+    await vi.waitFor(() => expect(sent.filter((item) => item.kind === "offer")).toHaveLength(2));
+    expect(sent.at(-1)).toMatchObject({ kind: "offer", toUserId: "ana" });
+    expect(peers).toHaveLength(2);
+
+    peers[1].connect();
+    expect(controller.getSnapshot().peers).toMatchObject([{ userId: "ana", connected: true }]);
+  });
+
+  it("waits a moment on 'disconnected' before offering again", async () => {
+    const { controller, sent, peers } = setupGroup("me", ["ana"]);
+    await controller.join("call-1", "g1", false);
+    await vi.waitFor(() => expect(sent.filter((item) => item.kind === "offer")).toHaveLength(1));
+    peers[0].connect();
+
+    dropTo(peers[0], "disconnected");
+    await vi.advanceTimersByTimeAsync(1_000);
+    dropTo(peers[0], "connected");
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(sent.filter((item) => item.kind === "offer")).toHaveLength(1);
+    expect(controller.getSnapshot().peers).toMatchObject([{ userId: "ana", connected: true }]);
+  });
+
+  it("answering side: waits for a new offer, then drops the person if none comes", async () => {
+    const { controller, peers } = setupGroup("me", []);
+    await controller.join("call-1", "g1", false);
+    await controller.handleSignal(groupSignal({}));
+    peers[0].connect();
+
+    dropTo(peers[0], "failed");
+    expect(controller.getSnapshot().peers).toHaveLength(1);
+
+    // Bob's fresh offer reconnects us before the deadline.
+    await controller.handleSignal(groupSignal({ payload: { sdp: "remote-2", group: true } }));
+    peers[1].connect();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(controller.getSnapshot().peers).toMatchObject([{ userId: "bob", connected: true }]);
+
+    // This time nothing comes back.
+    dropTo(peers[1], "failed");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(controller.getSnapshot().peers).toHaveLength(0);
+  });
+});

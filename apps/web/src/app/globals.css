@@ -157,6 +157,51 @@ html {
   text-size-adjust: 100%;
 }
 
+/*
+ * Chat themes (src/lib/chat/chat-themes.ts): the chat area
+ * carries data-chat-theme and --ct-* values for both modes;
+ * here the page's mode picks one. Only that chat changes.
+ */
+[data-chat-theme] {
+  --chat-bg: var(--ct-bg-dark);
+  --bubble-other: var(--ct-other-dark);
+  --bubble-other-text: var(--ct-other-text-dark);
+  --primary: var(--ct-accent);
+  --primary-hover: color-mix(in srgb, var(--ct-accent) 82%, black);
+}
+
+:root[data-theme="light"] [data-chat-theme] {
+  --chat-bg: var(--ct-bg-light);
+  --bubble-other: var(--ct-other-light);
+  --bubble-other-text: var(--ct-other-text-light);
+}
+
+/*
+ * The chat app (AppShell → PageScrollLock) is exactly one
+ * screen tall: the page itself must not scroll or bounce, or
+ * iOS drags the whole app and shows black above / below it.
+ * Lists inside the app keep scrolling.
+ */
+html.app-page-locked,
+html.app-page-locked body {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/*
+ * iOS (Safari and the Home Screen app) still rubber-bands and
+ * shifts a page with overflow: hidden. A body pinned to the
+ * screen has nothing to scroll: no bounce, and no gap left
+ * above or below the app after the keyboard closes.
+ */
+html.app-page-locked body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+}
+
 /* iOS zooms into fields with text under 16px when they get focus. */
 @media (max-width: 767px) {
   input,

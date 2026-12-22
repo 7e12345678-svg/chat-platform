@@ -64,18 +64,24 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
  * Show a desktop notification if allowed. Clicking it focuses
  * the tab and runs onClick. Notifications with the same tag
  * replace each other (one per conversation).
+ *
+ * Android Chrome only lets the service worker show them
+ * (`new Notification` throws there): then the worker shows it,
+ * and a click opens conversationId (public/sw.js).
  */
 export function showDesktopNotification({
   title,
   body,
   tag,
   icon,
+  conversationId,
   onClick,
 }: {
   title: string;
   body: string;
   tag: string;
   icon?: string;
+  conversationId?: string;
   onClick?: () => void;
 }) {
   if (
@@ -85,12 +91,10 @@ export function showDesktopNotification({
     return;
   }
 
+  const text = body.length > 140 ? `${body.slice(0, 137)}…` : body;
+
   try {
-    const notification = new Notification(title, {
-      body: body.length > 140 ? `${body.slice(0, 137)}…` : body,
-      tag,
-      icon,
-    });
+    const notification = new Notification(title, { body: text, tag, icon });
 
     notification.onclick = () => {
       window.focus();
@@ -98,7 +102,24 @@ export function showDesktopNotification({
       notification.close();
     };
   } catch (error) {
-    console.error("Failed to show notification:", error);
+    if (typeof navigator === "undefined" || !navigator.serviceWorker) {
+      console.error("Failed to show notification:", error);
+      return;
+    }
+
+    void navigator.serviceWorker.ready
+      .then((registration) =>
+        registration.showNotification(title, {
+          body: text,
+          tag,
+          icon: icon ?? "/icons/icon-192.png",
+          badge: "/icons/badge-96.png",
+          data: { url: "/", conversationId: conversationId ?? null },
+        } as NotificationOptions),
+      )
+      .catch((workerError: unknown) => {
+        console.error("Failed to show notification:", workerError);
+      });
   }
 }
 
@@ -122,6 +143,13 @@ export function playNotificationSound() {
 
     audioContext ??= new AudioContextClass();
     const context = audioContext;
+
+    // Made before the first tap, it starts paused and stays so
+    // until asked: the ding and the ringtone would never sound.
+    if (context.state === "suspended") {
+      void context.resume().catch(() => undefined);
+    }
+
     const now = context.currentTime;
 
     [880, 1320].forEach((frequency, index) => {

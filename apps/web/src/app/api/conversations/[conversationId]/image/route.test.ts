@@ -291,6 +291,22 @@ it(
   },
 );
 
+
+it("names a GIF .gif even when its file name says otherwise, so it can be saved as a GIF", async () => {
+  mockMaybeSingle.mockResolvedValueOnce({ data: { conversation_id: "sopheak" }, error: null });
+  mockStorageUpload.mockImplementationOnce(async (path: string) => ({ data: { path }, error: null }));
+
+  const file = new File(["GIF89a"], "pasted image", { type: "image/gif" });
+  const request = {
+    formData: vi.fn().mockResolvedValue({ get: vi.fn().mockReturnValue(file) }),
+  } as unknown as Request;
+
+  const response = await POST(request, { params: Promise.resolve({ conversationId: "sopheak" }) });
+  const result = await response.json();
+
+  expect(response.status).toBe(201);
+  expect(result.data.path).toMatch(/^test-user-id\/sopheak\/.+-pasted_image\.gif$/);
+});
     
 
   it(

@@ -2,7 +2,9 @@ import { t } from "@/lib/i18n";
 import { LOCATION_PREVIEW, readLocation } from "@/lib/chat/location";
 import type { Message } from "@/components/layout/ChatArea";
 import { readCallInfo } from "@/lib/calls/call-info";
+import { readChatEvent, THEME_EVENT_PREVIEW, THEME_RESET_PREVIEW } from "@/lib/chat/chat-themes";
 import { stripFormatting } from "@/lib/chat/format";
+import { isGifImageUrl } from "@/lib/chat/rich";
 
 /** The text is only a link to a post (/?post=<id>), as Share sends it. */
 export function isSharedPostText(text: string): boolean {
@@ -35,12 +37,16 @@ export function describeMessageForPreview(message: Message): string {
     return `📊 ${message.poll.question}`;
   }
 
+  if (message.event) {
+    return `🎨 ${t(message.event.theme ? THEME_EVENT_PREVIEW : THEME_RESET_PREVIEW)}`;
+  }
+
   if (message.summary) {
     return message.summary;
   }
 
   if (message.imageUrl) {
-    return "📷 Photo";
+    return isGifImageUrl(message.imageUrl) ? "GIF" : "📷 Photo";
   }
 
   if (message.file?.voiceDurationMs != null) {
@@ -239,6 +245,10 @@ export function mapRealtimeMessage(
 
     ...(readCallInfo(message.call_info) && !message.deleted_at
       ? { callInfo: readCallInfo(message.call_info)! }
+      : {}),
+
+    ...(readChatEvent(message.call_info) && !message.deleted_at
+      ? { event: readChatEvent(message.call_info)! }
       : {}),
 
     time: new Date(

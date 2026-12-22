@@ -350,3 +350,30 @@ describe("RightPanel of the AI", () => {
     expect(screen.queryByText("Mute their stories")).toBeNull();
   });
 });
+
+describe("RightPanel: theme", () => {
+  afterEach(cleanup);
+
+  it("opens the chat's theme picker, in 1:1 chats and groups", () => {
+    const onOpenTheme = vi.fn();
+
+    render(<RightPanel conversation={directConversation} onOpenTheme={onOpenTheme} />);
+    fireEvent.click(screen.getByRole("button", { name: "Theme" }));
+    expect(onOpenTheme).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    render(
+      <RightPanel
+        conversation={{ name: "Team", fallback: "T", kind: "group", otherUser: null, memberCount: 3 }}
+        onOpenTheme={onOpenTheme}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Theme" }));
+    expect(onOpenTheme).toHaveBeenCalledTimes(2);
+  });
+
+  it("has no theme row where themes can't be changed", () => {
+    render(<RightPanel conversation={directConversation} />);
+    expect(screen.queryByRole("button", { name: "Theme" })).toBeNull();
+  });
+});

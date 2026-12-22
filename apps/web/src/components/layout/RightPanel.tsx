@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { FileText, Film, Flag, Mic, Music, Pencil, UserCheck } from "lucide-react";
+import { ArrowLeft, ChevronRight, FileText, Film, Flag, Mic, Music, Palette, Pencil, UserCheck } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import type { MessageFile, UserPresence } from "@/components/layout/ChatArea";
@@ -71,6 +71,35 @@ export interface RightPanelProps {
   onRemoveMember?: (userId: string) => Promise<string | void>;
   onLeaveGroup?: () => Promise<string | void>;
   onRenameGroup?: (name: string) => Promise<string | void>;
+
+  /** Shown as a full screen (phones, tablets): a back button. */
+  onClose?: () => void;
+
+  /** Open the chat's theme picker (shared by everyone in it). */
+  onOpenTheme?: () => void;
+}
+
+/** "Theme": the look everyone in this chat sees. */
+function ThemeRow({ onOpenTheme }: { onOpenTheme?: () => void }) {
+  if (!onOpenTheme) {
+    return null;
+  }
+
+  return (
+    <section className="border-b border-(--border) p-2">
+      <button
+        type="button"
+        onClick={onOpenTheme}
+        className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-(--surface-hover)"
+      >
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-(--primary)/15 text-(--primary)">
+          <Palette aria-hidden="true" size={16} />
+        </span>
+        <span className="flex-1 font-medium">{t("Theme")}</span>
+        <ChevronRight aria-hidden="true" size={16} className="text-(--text-muted)" />
+      </button>
+    </section>
+  );
 }
 
 function PresenceText({
@@ -100,7 +129,17 @@ export function RightPanel(props: RightPanelProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-(--header-height) shrink-0 items-center border-b border-(--border) px-4">
+      <header className="flex h-(--header-height) shrink-0 items-center gap-2 border-b border-(--border) px-4">
+        {props.onClose && (
+          <button
+            type="button"
+            onClick={props.onClose}
+            aria-label={t("Close conversation info")}
+            className="-ml-2 flex h-9 w-9 items-center justify-center rounded-lg text-(--text-secondary) hover:bg-(--surface-hover) hover:text-(--text-primary)"
+          >
+            <ArrowLeft aria-hidden="true" size={20} />
+          </button>
+        )}
         <h2 className="text-sm font-semibold">{t("Conversation Info")}</h2>
       </header>
 
@@ -136,6 +175,7 @@ function DirectInfo({
   onStoryPref,
   media,
   onOpenImage,
+  onOpenTheme,
 }: RightPanelProps & { conversation: RightPanelConversation }) {
   const otherUser = conversation.otherUser ?? null;
   const title = otherUser?.displayName ?? conversation.name;
@@ -181,6 +221,8 @@ function DirectInfo({
           />
         )}
       </section>
+
+      <ThemeRow onOpenTheme={onOpenTheme} />
 
       {otherUser && !isAi && (
         <section className="p-4">
@@ -413,6 +455,7 @@ function GroupInfo({
   onRenameGroup,
   media,
   onOpenImage,
+  onOpenTheme,
 }: RightPanelProps & { conversation: RightPanelConversation }) {
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(conversation.name);
@@ -529,6 +572,8 @@ function GroupInfo({
           {memberCount} members{onlineCount > 0 ? ` · ${onlineCount} online` : ""}
         </p>
       </section>
+
+      <ThemeRow onOpenTheme={onOpenTheme} />
 
       {/* MEMBERS */}
       <section className="p-4">

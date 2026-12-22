@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { PageScrollLock } from "./PageScrollLock";
+
 /* ============================================================
    APP SHELL PROPS
    ============================================================ */
@@ -42,6 +44,8 @@ export function AppShell({
 }: AppShellProps) {
   return (
     <div className="flex h-screen supports-[height:100dvh]:h-dvh min-h-0 overflow-hidden bg-[var(--background)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[var(--text-primary)]">
+      {/* The page never scrolls or bounces, only the lists inside. */}
+      <PageScrollLock />
 
       {/* ======================================================
          SIDEBAR

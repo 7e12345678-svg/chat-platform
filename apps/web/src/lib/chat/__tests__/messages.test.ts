@@ -254,6 +254,35 @@ describe("deleted and attachment messages", () => {
     expect(describeMessageForPreview({ ...poll, summary: undefined, text: "**hi** there" })).toBe("hi there");
   });
 
+  it("calls a sent .gif image a GIF, other images a photo", () => {
+    const base = { id: "m2", senderId: "u", text: "", createdAt: "2026-12-22T10:00:00Z" };
+
+    expect(
+      describeMessageForPreview({ ...base, imageUrl: "https://x.supabase.co/storage/v1/object/sign/message-images/u/c/a-gif.gif?token=t" } as never),
+    ).toBe("GIF");
+    expect(
+      describeMessageForPreview({ ...base, imageUrl: "https://x.supabase.co/storage/v1/object/sign/message-images/u/c/a.jpg?token=t" } as never),
+    ).toBe("📷 Photo");
+  });
+
+  it("turns a theme change into a quiet event line", () => {
+    const base = {
+      id: "m2",
+      conversation_id: "c1",
+      sender_id: "u",
+      status: "read" as const,
+      created_at: "2026-12-22T10:00:00Z",
+    };
+
+    const changed = mapRealtimeMessage({ ...base, content: "changed the theme", call_info: { event: "theme", theme: "ocean" } });
+    expect(changed).toMatchObject({ text: "", event: { type: "theme", theme: "ocean" } });
+    expect(changed.callInfo).toBeUndefined();
+    expect(describeMessageForPreview(changed)).toBe("🎨 changed the theme");
+
+    const reset = mapRealtimeMessage({ ...base, content: "reset the theme", call_info: { event: "theme", theme: null } });
+    expect(describeMessageForPreview(reset)).toBe("🎨 reset the theme");
+  });
+
   it("keeps a loaded poll when a realtime update has none", () => {
     const poll = {
       id: "p1",

@@ -72,6 +72,11 @@ export const StickerPicker = lazyPart(
   closes,
 );
 
+export const GifMaker = lazyPart(
+  () => import("@/components/chat/GifMaker").then((module) => module.GifMaker),
+  closes,
+);
+
 export const PollDialog = lazyPart(
   () => import("@/components/chat/PollDialog").then((module) => module.PollDialog),
   closes,
@@ -129,6 +134,7 @@ const OTHERS = [
   NotificationsDialog,
   FriendsDialog,
   StickerPicker,
+  GifMaker,
   ProfileSettingsDialog,
   CreateStoryDialog,
   ForwardDialog,

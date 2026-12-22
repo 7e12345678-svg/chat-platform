@@ -99,7 +99,7 @@ function imageTags(file: string) {
 describe("photos", () => {
   it("in chats, the feed and lists wait until they scroll into view", () => {
     // What the person just opened or picked must show at once.
-    const shownNow = /src=\{(image\.url|selectedImageUrl|story\.imageUrl|previewUrl|previews\[index\]|thumbnail|setup\.qrCode)\}/;
+    const shownNow = /src=\{(image\.url|selectedImageUrl|story\.imageUrl|previewUrl|previews\[index\]|thumbnail|setup\.qrCode|result\.url|photo\.url)\}/;
     const images = clientFiles(path.join(SRC, "components")).flatMap(imageTags);
 
     expect(images.length).toBeGreaterThan(10);

@@ -1,7 +1,9 @@
 import {
   addVideoSlot,
+  describeMediaError,
   describeScreenError,
   getVideoSender,
+  openCallMedia,
   openScreen,
   openVideoSlot,
   readMediaState,
@@ -23,6 +25,12 @@ import {
  *
  * ICE candidates can arrive before the offer/answer they
  * belong to, so they are buffered per call id.
+ *
+ * Dropped connections: "disconnected" is often temporary, so
+ * the call is not ended. After a short grace time the caller
+ * restarts ICE (a new offer with payload.restart) and the
+ * callee answers it. Only if nothing works within
+ * reconnectTimeoutMs is the call ended ("Connection lost").
  * ============================================================ */
 
 export type CallSignalKind =
@@ -83,6 +91,8 @@ export interface CallSnapshot {
   remoteMuted: boolean;
   remoteCameraOff: boolean;
   remoteScreenSharing: boolean;
+  /** The connection dropped; trying to get it back. */
+  reconnecting: boolean;
 }
 
 /** Sent to onCallEnded once a call I was part of is over. */
@@ -116,6 +126,7 @@ export const IDLE_CALL: CallSnapshot = {
   remoteMuted: false,
   remoteCameraOff: false,
   remoteScreenSharing: false,
+  reconnecting: false,
 };
 
 export interface CallControllerOptions {
@@ -137,21 +148,52 @@ export interface CallControllerOptions {
   onCallEnded?: (summary: CallSummary) => void;
   /** Injected in tests. */
   getDisplayMedia?: () => Promise<MediaStream>;
+  /** "disconnected" this long → ICE restart (ms). */
+  disconnectGraceMs?: number;
+  /** No connection again within this → end the call (ms). */
+  reconnectTimeoutMs?: number;
+  /** Never connected this long after answering → recover (ms). */
+  connectTimeoutMs?: number;
+  /** Restart offer unanswered this long → send another (ms). */
+  restartRetryMs?: number;
 }
 
 const DEFAULT_RING_TIMEOUT_MS = 45_000;
 const DEFAULT_ENDED_DISPLAY_MS = 2_500;
+/** Connection errors stay on screen longer so they can be read. */
+const ERROR_ENDED_DISPLAY_MS = 6_000;
+const DEFAULT_DISCONNECT_GRACE_MS = 3_000;
+const DEFAULT_RECONNECT_TIMEOUT_MS = 25_000;
+const DEFAULT_CONNECT_TIMEOUT_MS = 20_000;
+const DEFAULT_RESTART_RETRY_MS = 8_000;
 const MAX_BUFFERED_CANDIDATES = 100;
 
-/** Public STUN only; add TURN for strict NATs (see getIceServers). */
+export const CONNECTION_LOST_MESSAGE =
+  "Connection lost. Check your internet and call again.";
+export const CONNECT_FAILED_MESSAGE =
+  "Couldn't connect the call. The network may be blocking calls; try another Wi-Fi or mobile data.";
+
+/**
+ * STUN finds each side's public address; that is enough on
+ * most networks. Behind strict NATs (mobile carriers, two
+ * devices on one router without hairpinning) media needs a
+ * TURN relay: set NEXT_PUBLIC_TURN_URL (comma-separated, e.g.
+ * "turn:host:3478?transport=udp,turns:host:443?transport=tcp"),
+ * NEXT_PUBLIC_TURN_USERNAME and NEXT_PUBLIC_TURN_CREDENTIAL.
+ */
 export function getIceServers(): RTCIceServer[] {
-  const servers: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
+  const servers: RTCIceServer[] = [
+    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+  ];
 
-  const turnUrl = process.env.NEXT_PUBLIC_TURN_URL;
+  const turnUrls = (process.env.NEXT_PUBLIC_TURN_URL ?? "")
+    .split(",")
+    .map((url) => url.trim())
+    .filter(Boolean);
 
-  if (turnUrl) {
+  if (turnUrls.length > 0) {
     servers.push({
-      urls: turnUrl,
+      urls: turnUrls,
       username: process.env.NEXT_PUBLIC_TURN_USERNAME,
       credential: process.env.NEXT_PUBLIC_TURN_CREDENTIAL,
     });
@@ -160,29 +202,14 @@ export function getIceServers(): RTCIceServer[] {
   return servers;
 }
 
-function describeMediaError(error: unknown, video: boolean): string {
-  const name = error instanceof Error ? error.name : "";
-
-  if (name === "NotAllowedError" || name === "SecurityError") {
-    return video
-      ? "Allow camera and microphone access to make a video call."
-      : "Allow microphone access to make a call.";
-  }
-
-  if (name === "NotFoundError" || name === "OverconstrainedError") {
-    return video ? "No camera or microphone found." : "No microphone found.";
-  }
-
-  if (name === "NotReadableError") {
-    return "Your camera or microphone is being used by another app.";
-  }
-
-  return "Could not access your camera or microphone.";
-}
-
 function readSdp(payload: unknown): string | null {
   const sdp = (payload as { sdp?: unknown } | null)?.sdp;
   return typeof sdp === "string" ? sdp : null;
+}
+
+/** The ICE username fragment of an SDP (changes on ICE restart). */
+function readUfrag(sdp: string | undefined | null): string | null {
+  return sdp?.match(/^a=ice-ufrag:(\S+)/m)?.[1] ?? null;
 }
 
 export class CallController {
@@ -199,6 +226,14 @@ export class CallController {
   private disposed = false;
   /** The offer reached the server (the call "happened"). */
   private offerSent = false;
+  /** A remote description is being applied: buffer ICE meanwhile. */
+  private applyingRemote = false;
+  /** Caller: an ICE-restart offer is waiting for its answer. */
+  private restarting = false;
+  private graceTimer: ReturnType<typeof setTimeout> | null = null;
+  private recoverTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  private restartRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: CallControllerOptions) {}
 
@@ -245,16 +280,8 @@ export class CallController {
    * Media + peer connection
    * ---------------------------------------------------------- */
 
-  private async openMedia(video: boolean): Promise<MediaStream> {
-    const getUserMedia =
-      this.options.getUserMedia ??
-      ((constraints: MediaStreamConstraints) =>
-        navigator.mediaDevices.getUserMedia(constraints));
-
-    return getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
-      video: video ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false,
-    });
+  private openMedia(video: boolean): Promise<MediaStream> {
+    return openCallMedia(video, { width: 1280, height: 720 }, this.options.getUserMedia);
   }
 
   private createPeer(stream: MediaStream): RTCPeerConnection {
@@ -285,7 +312,7 @@ export class CallController {
       const candidate = event.candidate.toJSON();
 
       if (this.localSdpSent) {
-        void this.send("ice", { candidate });
+        void this.sendIce(candidate);
       } else {
         this.localCandidates.push(candidate);
       }
@@ -307,17 +334,36 @@ export class CallController {
         return;
       }
 
-      if (peer.connectionState === "connected" && !this.snapshot.connectedAt) {
-        this.update({ phase: "active", connectedAt: Date.now() });
-      }
+      const state = peer.connectionState;
 
-      if (peer.connectionState === "failed") {
-        this.finish("Connection failed", true);
+      if (state === "connected") {
+        this.handleConnected();
+      } else if (state === "disconnected" || state === "failed") {
+        console.warn("[call] connection:", state);
+        this.beginRecovery(state);
       }
     };
 
     this.peer = peer;
     return peer;
+  }
+
+  /** Send one local ICE candidate; retry once if the POST fails. */
+  private async sendIce(candidate: RTCIceCandidateInit) {
+    const callId = this.snapshot.callId;
+    let error = await this.send("ice", { candidate });
+
+    if (error && this.snapshot.callId === callId && this.busy) {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+
+      if (this.snapshot.callId === callId && this.busy) {
+        error = await this.send("ice", { candidate });
+      }
+    }
+
+    if (error) {
+      console.warn("[call] ICE candidate not sent:", error);
+    }
   }
 
   private flushLocalCandidates() {
@@ -327,7 +373,7 @@ export class CallController {
     this.localCandidates = [];
 
     for (const candidate of pending) {
-      void this.send("ice", { candidate });
+      void this.sendIce(candidate);
     }
   }
 
@@ -337,6 +383,249 @@ export class CallController {
 
     for (const candidate of pending) {
       await this.addRemoteCandidate(candidate);
+    }
+  }
+
+  /** Apply an offer/answer; ICE arriving meanwhile is buffered. */
+  private async applyRemote(
+    peer: RTCPeerConnection,
+    description: RTCSessionDescriptionInit,
+    callId: string,
+  ) {
+    this.applyingRemote = true;
+
+    try {
+      await peer.setRemoteDescription(description);
+    } finally {
+      this.applyingRemote = false;
+    }
+
+    await this.flushRemoteCandidates(callId);
+  }
+
+  /** A candidate for an older/newer ICE session than the peer has. */
+  private isForOtherSession(candidate: RTCIceCandidateInit): boolean {
+    const remoteUfrag = readUfrag(this.peer?.remoteDescription?.sdp);
+
+    return Boolean(
+      candidate.usernameFragment && remoteUfrag && candidate.usernameFragment !== remoteUfrag,
+    );
+  }
+
+  /* ----------------------------------------------------------
+   * Connection health: wait, ICE restart, give up
+   * ---------------------------------------------------------- */
+
+  private get inCall(): boolean {
+    return this.snapshot.phase === "connecting" || this.snapshot.phase === "active";
+  }
+
+  private clearRecoveryTimers() {
+    for (const timer of [this.graceTimer, this.recoverTimer, this.restartRetryTimer]) {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+
+    this.graceTimer = null;
+    this.recoverTimer = null;
+    this.restartRetryTimer = null;
+  }
+
+  private clearConnectTimer() {
+    if (this.connectTimer) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+  }
+
+  /** Media should start soon after answering; recover if not. */
+  private startConnectTimer() {
+    this.clearConnectTimer();
+    const callId = this.snapshot.callId;
+
+    this.connectTimer = setTimeout(() => {
+      this.connectTimer = null;
+
+      if (this.snapshot.callId === callId && this.inCall && !this.snapshot.connectedAt) {
+        console.warn("[call] no connection yet: trying an ICE restart");
+        this.beginRecovery("failed");
+      }
+    }, this.options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
+  }
+
+  private handleConnected() {
+    this.clearRecoveryTimers();
+    this.clearConnectTimer();
+    // Healed on its own: a later drop may restart again (an
+    // unanswered restart offer is rolled back then).
+    this.restarting = false;
+
+    if (!this.snapshot.connectedAt) {
+      this.update({ phase: "active", connectedAt: Date.now(), reconnecting: false });
+    } else if (this.snapshot.reconnecting) {
+      this.update({ reconnecting: false });
+    }
+  }
+
+  /**
+   * "disconnected" or "failed": don't hang up. Both sides start
+   * a deadline; the caller restarts ICE (at once on "failed",
+   * after a grace time on "disconnected", which often heals).
+   */
+  private beginRecovery(state: "disconnected" | "failed") {
+    if (!this.inCall || !this.peer) {
+      return;
+    }
+
+    const callId = this.snapshot.callId;
+
+    if (this.snapshot.connectedAt && !this.snapshot.reconnecting) {
+      this.update({ reconnecting: true });
+    }
+
+    if (!this.recoverTimer) {
+      this.recoverTimer = setTimeout(() => {
+        this.recoverTimer = null;
+
+        if (this.snapshot.callId === callId && this.inCall && this.peer?.connectionState !== "connected") {
+          console.warn("[call] no connection after waiting: ending the call");
+          this.finish(
+            this.snapshot.connectedAt ? CONNECTION_LOST_MESSAGE : CONNECT_FAILED_MESSAGE,
+            true,
+            ERROR_ENDED_DISPLAY_MS,
+          );
+        }
+      }, this.options.reconnectTimeoutMs ?? DEFAULT_RECONNECT_TIMEOUT_MS);
+    }
+
+    // Only the caller makes offers, so the two sides never clash.
+    if (!this.snapshot.outgoing) {
+      return;
+    }
+
+    if (state === "failed") {
+      if (this.graceTimer) {
+        clearTimeout(this.graceTimer);
+        this.graceTimer = null;
+      }
+
+      if (!this.restarting) {
+        void this.restartIce();
+      }
+      return;
+    }
+
+    if (!this.graceTimer && !this.restarting) {
+      this.graceTimer = setTimeout(() => {
+        this.graceTimer = null;
+
+        if (this.snapshot.callId === callId && this.inCall && this.peer?.connectionState !== "connected") {
+          void this.restartIce();
+        }
+      }, this.options.disconnectGraceMs ?? DEFAULT_DISCONNECT_GRACE_MS);
+    }
+  }
+
+  /** Caller: new ICE credentials + candidates, same media. */
+  private async restartIce() {
+    const peer = this.peer;
+    const callId = this.snapshot.callId;
+
+    if (!peer || !callId || !this.inCall) {
+      return;
+    }
+
+    this.restarting = true;
+
+    try {
+      // An earlier restart offer was never answered: drop it.
+      if (peer.signalingState === "have-local-offer") {
+        await peer.setLocalDescription({ type: "rollback" });
+      }
+
+      // New candidates belong to the new offer: hold them back.
+      this.localSdpSent = false;
+
+      const offer = await peer.createOffer({ iceRestart: true });
+
+      if (this.peer !== peer || this.snapshot.callId !== callId) {
+        return;
+      }
+
+      await peer.setLocalDescription(offer);
+      console.warn("[call] ICE restart: sending a new offer");
+
+      const sendError = await this.send("offer", {
+        sdp: offer.sdp,
+        video: this.snapshot.video,
+        restart: true,
+      });
+
+      if (this.peer !== peer || this.snapshot.callId !== callId) {
+        return;
+      }
+
+      if (sendError) {
+        console.warn("[call] ICE restart offer not sent:", sendError);
+      }
+
+      this.flushLocalCandidates();
+    } catch (error) {
+      console.warn("[call] ICE restart failed:", error);
+      this.localSdpSent = true;
+    }
+
+    // Unanswered (signal lost, peer slow): try again.
+    if (this.restartRetryTimer) {
+      clearTimeout(this.restartRetryTimer);
+    }
+
+    this.restartRetryTimer = setTimeout(() => {
+      this.restartRetryTimer = null;
+
+      if (
+        this.peer === peer &&
+        this.snapshot.callId === callId &&
+        this.inCall &&
+        peer.connectionState !== "connected"
+      ) {
+        void this.restartIce();
+      }
+    }, this.options.restartRetryMs ?? DEFAULT_RESTART_RETRY_MS);
+  }
+
+  /** Callee: answer the caller's ICE-restart offer. */
+  private async answerRestart(sdp: string, callId: string) {
+    const peer = this.peer;
+
+    if (!peer || !this.inCall) {
+      return;
+    }
+
+    try {
+      await this.applyRemote(peer, { type: "offer", sdp }, callId);
+
+      if (this.peer !== peer || this.snapshot.callId !== callId) {
+        return;
+      }
+
+      openVideoSlot(peer);
+      this.localSdpSent = false;
+
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
+
+      const sendError = await this.send("answer", { sdp: answer.sdp });
+
+      if (sendError) {
+        console.warn("[call] ICE restart answer not sent:", sendError);
+      }
+
+      this.flushLocalCandidates();
+    } catch (error) {
+      console.warn("[call] Could not answer the ICE restart:", error);
+      this.localSdpSent = true;
     }
   }
 
@@ -460,9 +749,8 @@ export class CallController {
 
     try {
       const peer = this.createPeer(stream);
-      await peer.setRemoteDescription({ type: "offer", sdp: offerSdp });
+      await this.applyRemote(peer, { type: "offer", sdp: offerSdp }, callId);
       openVideoSlot(peer);
-      await this.flushRemoteCandidates(callId);
 
       const answer = await peer.createAnswer();
       await peer.setLocalDescription(answer);
@@ -475,6 +763,7 @@ export class CallController {
       }
 
       this.flushLocalCandidates();
+      this.startConnectTimer();
     } catch (error) {
       console.error("Failed to answer call:", error);
       this.finish("Call failed", true);
@@ -634,13 +923,17 @@ export class CallController {
 
     switch (signal.kind) {
       case "offer": {
-        if (isCurrent) {
-          return;
-        }
-
         const sdp = readSdp(signal.payload);
 
         if (!sdp) {
+          return;
+        }
+
+        if (isCurrent) {
+          // The caller restarts ICE after a dropped connection.
+          if ((signal.payload as { restart?: unknown }).restart && !this.snapshot.outgoing) {
+            await this.answerRestart(sdp, signal.call_id);
+          }
           return;
         }
 
@@ -678,8 +971,28 @@ export class CallController {
 
       case "answer": {
         const sdp = readSdp(signal.payload);
+        const peer = this.peer;
 
-        if (!isCurrent || this.snapshot.phase !== "outgoing" || !sdp || !this.peer) {
+        if (!isCurrent || !sdp || !peer) {
+          return;
+        }
+
+        // Answer to an ICE-restart offer (only the caller offers).
+        if (this.inCall) {
+          if (!this.snapshot.outgoing || peer.signalingState !== "have-local-offer") {
+            return;
+          }
+
+          try {
+            await this.applyRemote(peer, { type: "answer", sdp }, signal.call_id);
+            this.restarting = false;
+          } catch (error) {
+            console.warn("[call] Could not apply the ICE restart answer:", error);
+          }
+          return;
+        }
+
+        if (this.snapshot.phase !== "outgoing") {
           return;
         }
 
@@ -687,8 +1000,8 @@ export class CallController {
         this.update({ phase: "connecting" });
 
         try {
-          await this.peer.setRemoteDescription({ type: "answer", sdp });
-          await this.flushRemoteCandidates(signal.call_id);
+          await this.applyRemote(peer, { type: "answer", sdp }, signal.call_id);
+          this.startConnectTimer();
         } catch (error) {
           console.error("Failed to apply answer:", error);
           this.finish("Call failed", true);
@@ -704,7 +1017,12 @@ export class CallController {
           return;
         }
 
-        if (isCurrent && this.peer?.remoteDescription) {
+        if (
+          isCurrent &&
+          this.peer?.remoteDescription &&
+          !this.applyingRemote &&
+          !this.isForOtherSession(candidate)
+        ) {
           await this.addRemoteCandidate(candidate);
           return;
         }
@@ -772,6 +1090,8 @@ export class CallController {
   /** Stop media and close the connection (keeps the snapshot). */
   private reset() {
     this.clearRingTimer();
+    this.clearRecoveryTimers();
+    this.clearConnectTimer();
 
     if (this.endedTimer) {
       clearTimeout(this.endedTimer);
@@ -796,6 +1116,8 @@ export class CallController {
     this.incomingOfferSdp = null;
     this.localCandidates = [];
     this.localSdpSent = false;
+    this.applyingRemote = false;
+    this.restarting = false;
   }
 
   /** History entry for a call that reached the other person. */
@@ -828,7 +1150,7 @@ export class CallController {
    * End the call. With a reason, "ended" is shown briefly;
    * notifyPeer sends "end" to the other person first.
    */
-  private finish(reason: string | null, notifyPeer: boolean) {
+  private finish(reason: string | null, notifyPeer: boolean, displayMs?: number) {
     if (notifyPeer) {
       void this.send("end");
     }
@@ -860,7 +1182,7 @@ export class CallController {
       if (this.snapshot.phase === "ended" && this.snapshot.callId === callId) {
         this.update(IDLE_CALL);
       }
-    }, this.options.endedDisplayMs ?? DEFAULT_ENDED_DISPLAY_MS);
+    }, displayMs ?? this.options.endedDisplayMs ?? DEFAULT_ENDED_DISPLAY_MS);
   }
 
   dispose() {

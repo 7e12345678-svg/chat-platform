@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readChatEvent } from "@/lib/chat/chat-themes";
 import { LOCATION_PREVIEW } from "@/lib/chat/location";
+import { isGifMessagePath } from "@/lib/chat/rich";
 import { z } from "zod";
 
 import type { ChatSettings, SettingsPatch } from "@/lib/chat/organize-shared";
@@ -184,12 +186,13 @@ export interface MessageHit {
 
 export function hitText(row: HitRow): string {
   if (row.has_poll) return `📊 ${row.content ?? ""}`.trim();
+  if (readChatEvent(row.call_info)) return `🎨 ${row.content ?? ""}`.trim();
   if (row.call_info) return "📞 Call";
   if (row.sticker) return row.sticker;
   if (row.gif_url) return "GIF";
   if (row.location) return LOCATION_PREVIEW;
   if (row.content) return row.content;
-  if (row.image_url) return "📷 Photo";
+  if (row.image_url) return isGifMessagePath(row.image_url) ? "GIF" : "📷 Photo";
   if (row.voice_duration_ms != null) return "🎤 Voice message";
   if (row.file_name) return `📎 ${row.file_name}`;
   return "";

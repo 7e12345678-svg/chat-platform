@@ -222,6 +222,52 @@ describe("ChatArea: message menu", () => {
     expect(screen.getByRole("button", { name: /Reply/ })).toBeTruthy();
     spy.mockRestore();
   });
+
+  it("offers Save GIF on a GIF someone sent, not on photos or my own", () => {
+    const onSaveGifFromMessage = vi.fn();
+    const gif = message({ text: "", imageUrl: "https://x.supabase.co/storage/v1/object/sign/message-images/u1/c1/a-gif.gif?token=t" });
+
+    const { rerender } = render(
+      <ChatArea {...baseProps} onSaveGifFromMessage={onSaveGifFromMessage} messages={[gif]} />,
+    );
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: /Save GIF/ }));
+    expect(onSaveGifFromMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "m1" }));
+
+    rerender(
+      <ChatArea
+        {...baseProps}
+        onSaveGifFromMessage={onSaveGifFromMessage}
+        messages={[message({ text: "", imageUrl: "https://x.supabase.co/storage/v1/object/sign/message-images/u1/c1/a.jpg?token=t" })]}
+      />,
+    );
+    openMenu();
+    expect(screen.queryByRole("button", { name: /Save GIF/ })).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    rerender(
+      <ChatArea
+        {...baseProps}
+        onSaveGifFromMessage={onSaveGifFromMessage}
+        messages={[{ ...gif, sender: "me", senderId: "me" }]}
+      />,
+    );
+    openMenu();
+    expect(screen.queryByRole("button", { name: /Save GIF/ })).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // A GIF from Tenor search can be kept too.
+    rerender(
+      <ChatArea
+        {...baseProps}
+        onSaveGifFromMessage={onSaveGifFromMessage}
+        messages={[message({ id: "m2", text: "", gifUrl: "https://media.tenor.com/abc/cat.gif" })]}
+      />,
+    );
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: /Save GIF/ }));
+    expect(onSaveGifFromMessage).toHaveBeenLastCalledWith(expect.objectContaining({ id: "m2" }));
+  });
 });
 
 describe("ChatArea: reactions", () => {
@@ -310,5 +356,40 @@ describe("ChatArea: reactions", () => {
     act(() => realtime.reaction(undefined));
     await waitFor(() => expect(reaction("🔥")).toBeNull());
     expect(requests()).toEqual([ofMessage("GET", "m2"), CHAT]);
+  });
+});
+
+describe("ChatArea: chat themes", () => {
+  it("dresses only this chat in its theme", () => {
+    const { container } = render(
+      <ChatArea {...baseProps} messages={[message({})]} theme={{ id: "ocean", accent: null, backgroundUrl: null }} />,
+    );
+
+    const section = container.querySelector("section")!;
+    expect(section.getAttribute("data-chat-theme")).toBe("ocean");
+    expect(section.style.getPropertyValue("--ct-accent")).toBe("#0369a1");
+  });
+
+  it("keeps the normal look without a theme", () => {
+    const { container } = render(<ChatArea {...baseProps} messages={[message({})]} />);
+
+    expect(container.querySelector("section")!.hasAttribute("data-chat-theme")).toBe(false);
+  });
+
+  it("shows a theme change as a quiet line with who did it", () => {
+    render(
+      <ChatArea
+        {...baseProps}
+        messages={[
+          message({ id: "e1", text: "", summary: "changed the theme", event: { type: "theme", theme: "ocean" } }),
+          message({ id: "e2", sender: "me", senderId: "me", text: "", event: { type: "theme", theme: null } }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Dara changed the theme")).toBeTruthy();
+    expect(screen.getByText("You reset the theme")).toBeTruthy();
+    // No bubble menu (reply, react…) on an event line.
+    expect(screen.queryByRole("button", { name: /reply/i })).toBeNull();
   });
 });

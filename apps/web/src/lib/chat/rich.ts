@@ -67,6 +67,25 @@ export function isAllowedGifUrl(value: unknown): value is string {
   }
 }
 
+/** GIFs people made themselves are sent as image messages ending in .gif. */
+/** A sent image that is a GIF (it plays, so it can be saved). */
+export function isGifMessagePath(path: string | null | undefined): path is string {
+  return typeof path === "string" && /\.gif$/i.test(path) && !path.includes("..");
+}
+
+/** A signed image URL that points at a .gif (the client never sees paths). */
+export function isGifImageUrl(url: string | null | undefined): boolean {
+  if (!url) {
+    return false;
+  }
+
+  try {
+    return /\.gif$/i.test(new URL(url, "https://local.invalid").pathname);
+  } catch {
+    return false;
+  }
+}
+
 /* ---------------- polls ---------------- */
 
 export const MAX_POLL_OPTIONS = 10;
