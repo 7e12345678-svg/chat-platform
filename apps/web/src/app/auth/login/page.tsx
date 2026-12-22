@@ -63,6 +63,8 @@ export default function LoginPage() {
         return;
       }
 
+      // A full page load on purpose: the server and the app start fresh with the new session.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = "/";
     } finally {
       setIsLoading(false);
@@ -130,6 +132,8 @@ password,
   return;
  }
 
+   // A full page load on purpose: the server and the app start fresh with the new session.
+   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
    window.location.href = "/";
 }finally {
   setIsLoading(false);
