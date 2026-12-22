@@ -43,8 +43,9 @@ export function AppShell({
   rightPanel,
 }: AppShellProps) {
   // Pinned to the screen (fixed inset-0) like the phone chat screen:
-  // iPhone Home Screen apps can get 100dvh too short (a gap under the
-  // tab bar), and a page iOS shifts can't move a fixed shell.
+  // a page iOS shifts can't move a fixed shell. In an iPhone Home
+  // Screen app the screen is full height only when the page is
+  // (html.app-page-locked in globals.css).
   return (
     <div className="fixed inset-0 flex min-h-0 overflow-hidden bg-[var(--background)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[var(--text-primary)]">
       {/* The page never scrolls or bounces, only the lists inside. */}
