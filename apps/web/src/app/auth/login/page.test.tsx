@@ -403,7 +403,7 @@ describe("/auth/login", () => {
   fetchMock.mockRestore();
 });
 
-​​it("renders the premium auth branding and welcome content", () => {
+it("renders the premium auth branding and welcome content", () => {
   render(<LoginPage />);
 
   expect(screen.getAllByText("Chat Platform").length).toBeGreaterThan(0);

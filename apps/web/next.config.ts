@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+import { securityHeaders } from "./src/lib/security-headers";
+
 const isProduction = process.env.NODE_ENV === "production";
 
 const nextConfig: NextConfig = {
@@ -10,13 +12,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/(.*)",
-        headers: [
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          // Production: no framing (clickjacking). In development, mobile
-          // simulator extensions show the app in an iframe, so allow it.
-          ...(isProduction ? [{ key: "X-Frame-Options", value: "DENY" }] : []),
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-        ],
+        headers: securityHeaders(isProduction),
       },
       {
         // The service worker must never be cached, so updates apply.
