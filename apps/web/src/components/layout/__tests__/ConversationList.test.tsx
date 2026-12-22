@@ -79,6 +79,16 @@ describe("ConversationList organization", () => {
   });
 });
 
+describe("ConversationList on a phone", () => {
+  it("has no right border along the screen edge, only beside a chat on wider screens", () => {
+    renderList();
+    const classes = document.body.querySelector("section")!.className.split(/\s+/);
+
+    expect(classes).not.toContain("border-r");
+    expect(classes).toContain("md:border-r");
+  });
+});
+
 describe("ConversationList while the chats load", () => {
   it("shows where they will be, and says so to screen readers", () => {
     render(
