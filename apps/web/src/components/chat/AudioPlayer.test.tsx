@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 import { AudioPlayer, formatAudioTime } from "./AudioPlayer";
@@ -104,7 +104,8 @@ describe("AudioPlayer", () => {
 
   it("downloads the clip whole and plays it from memory when streaming it fails", async () => {
     // Chrome can't seek in some iPhone (Safari) WebM recordings it streams.
-    const fetchMock = vi.fn(async () => new Response(new Blob(["webm"], { type: "audio/webm" })));
+    // (A text body: jsdom's Blob can't be a Response body on every Node.)
+    const fetchMock = vi.fn(async () => new Response("webm", { headers: { "Content-Type": "audio/webm" } }));
     vi.stubGlobal("fetch", fetchMock);
     URL.createObjectURL = vi.fn(() => "blob:voice");
     URL.revokeObjectURL = vi.fn();
@@ -118,14 +119,15 @@ describe("AudioPlayer", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith("https://x.test/v.webm");
-    expect(container.querySelector("audio")).toHaveAttribute("src", "blob:voice");
-    expect(playSpy).toHaveBeenCalledTimes(2);
+    // Reading the download takes a few turns (longer on older Node).
+    await waitFor(() => expect(container.querySelector("audio")).toHaveAttribute("src", "blob:voice"));
+    await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(/Can't play this audio/i)).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 
   it("says it can't play only when the downloaded copy fails too", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["x"]))));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("x", { headers: { "Content-Type": "audio/webm" } })));
     URL.createObjectURL = vi.fn(() => "blob:voice");
     URL.revokeObjectURL = vi.fn();
     const { container } = render(<AudioPlayer url="https://x.test/v.webm" durationMs={3000} voice />);
@@ -136,6 +138,8 @@ describe("AudioPlayer", () => {
     await act(async () => {
       fireEvent.error(container.querySelector("audio")!);
     });
+    // The downloaded copy is in place; now it fails too.
+    await waitFor(() => expect(container.querySelector("audio")).toHaveAttribute("src", "blob:voice"));
     await act(async () => {
       fireEvent.error(container.querySelector("audio")!);
     });
