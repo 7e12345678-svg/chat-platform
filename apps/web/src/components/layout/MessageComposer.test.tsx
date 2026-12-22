@@ -1,5 +1,6 @@
 import {
   afterEach,
+  beforeEach,
   describe,
   expect,
   it,
@@ -19,9 +20,17 @@ import {
 } from "./MessageComposer";
 
 describe("MessageComposer", () => {
+  beforeEach(() => {
+    // The photo preview needs a blob: URL. jsdom has none, and Vitest's
+    // stand-in can't read a jsdom File's bytes from jsdom 31 on.
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  });
+
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("opens an image file input from the attachment button", () => {
