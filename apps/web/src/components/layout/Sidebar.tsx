@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Bell, LogOut, MessageCircle, Newspaper, Settings, ShieldCheck, Users } from "lucide-react";
+import { Bell, LayoutDashboard, LogOut, MessageCircle, Newspaper, Settings, ShieldCheck, Users } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { t } from "@/lib/i18n";
@@ -29,7 +29,7 @@ export interface SidebarProps {
   notificationCount?: number;
   /** Open the "Set a status" dialog. */
   onSetStatus?: () => void;
-  /** Show the link to /admin. */
+  /** Show the links to the /admin pages. */
   isAdmin?: boolean;
   /** Which main page is showing. */
   activeView?: "messages" | "feed";
@@ -187,13 +187,16 @@ export function Sidebar({
         </button>
 
         {isAdmin && (
-          <Link
-            href="/admin"
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-          >
-            <ShieldCheck aria-hidden="true" size={18} />
-            {t("Moderation")}
-          </Link>
+          <>
+            <Link href="/admin/dashboard" className={navClass(false)}>
+              <LayoutDashboard aria-hidden="true" size={18} />
+              {t("Dashboard")}
+            </Link>
+            <Link href="/admin" className={navClass(false)}>
+              <ShieldCheck aria-hidden="true" size={18} />
+              {t("Moderation")}
+            </Link>
+          </>
         )}
 
       </nav>

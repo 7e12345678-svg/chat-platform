@@ -77,3 +77,19 @@ describe("Sidebar logout", () => {
     });
   });
 });
+
+describe("Sidebar: admin pages", () => {
+  afterEach(cleanup);
+
+  it("shows admins the way to the dashboard and the reports", () => {
+    render(<Sidebar isAdmin />);
+    expect(screen.getByRole("link", { name: "Dashboard" }).getAttribute("href")).toBe("/admin/dashboard");
+    expect(screen.getByRole("link", { name: "Moderation" }).getAttribute("href")).toBe("/admin");
+  });
+
+  it("doesn't show them to anyone else", () => {
+    render(<Sidebar />);
+    expect(screen.queryByRole("link", { name: "Dashboard" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Moderation" })).toBeNull();
+  });
+});

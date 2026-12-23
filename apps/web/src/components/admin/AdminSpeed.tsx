@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useState } from "react";
-import { ArrowLeft, CircleCheck, Gauge, OctagonAlert, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Gauge, LayoutDashboard } from "lucide-react";
 
 import { AdminsOnly } from "@/components/admin/AdminsOnly";
-import { getLocale, t, tn } from "@/lib/i18n";
-import { rate, type Device, type Metric, type PerformanceOverview, type Rating } from "@/lib/performance";
+import { formatValue, Verdict } from "@/components/admin/figures";
+import { t, tn } from "@/lib/i18n";
+import type { Device, Metric, PerformanceOverview } from "@/lib/performance";
 
 /* ============================================================
  * /admin/speed: how fast the app is for the people using it
@@ -30,32 +31,6 @@ const VITALS: Record<Exclude<Metric, "api">, string> = {
   FCP: "Something shows",
   TTFB: "The server starts to answer",
 };
-
-const RATINGS: Record<Rating, { label: string; icon: typeof CircleCheck; color: string }> = {
-  good: { label: "Good", icon: CircleCheck, color: "text-(--success)" },
-  fair: { label: "Needs work", icon: TriangleAlert, color: "text-(--warning)" },
-  poor: { label: "Poor", icon: OctagonAlert, color: "text-(--danger)" },
-};
-
-function formatNumber(value: number, digits = 0) {
-  return value.toLocaleString(getLocale() === "km" ? "km-KH" : "en-US", { maximumFractionDigits: digits });
-}
-
-/** 640 → "640 ms", 1900 → "1.9 s". CLS has no unit. */
-function formatValue(metric: Metric, value: number) {
-  if (metric === "CLS") return formatNumber(value, 2);
-  return value < 1000 ? `${formatNumber(value)} ms` : `${formatNumber(value / 1000, 1)} s`;
-}
-
-function Verdict({ metric, value }: { metric: Metric; value: number }) {
-  const { label, icon: Icon, color } = RATINGS[rate(metric, value)];
-
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1 text-xs text-(--text-secondary)">
-      <Icon aria-hidden="true" size={14} className={color} /> {t(label)}
-    </span>
-  );
-}
 
 type Answer = { overview: PerformanceOverview } | { status: 401 | 403 } | { message: string };
 
@@ -122,6 +97,9 @@ export default function AdminSpeed() {
           <h1 className="flex items-center gap-2 text-lg font-semibold">
             <Gauge aria-hidden="true" size={20} className="text-(--primary)" /> {t("Speed")}
           </h1>
+          <Link href="/admin/dashboard" className="rounded-md p-1.5 text-(--text-secondary) hover:bg-(--surface-hover)" aria-label={t("Dashboard")} title={t("Dashboard")}>
+            <LayoutDashboard aria-hidden="true" size={20} />
+          </Link>
         </div>
         <div className="flex gap-1 rounded-xl bg-(--surface) p-1" role="tablist">
           {DEVICES.map((item) => (
