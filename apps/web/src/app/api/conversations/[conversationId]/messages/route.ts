@@ -24,6 +24,7 @@ import {
 import { replyAsCompanion } from "@/lib/companion/reply";
 import { checkCompanionMessage } from "@/lib/companion/rules";
 import { isCompanionChat } from "@/lib/companion/shared";
+import { checkStoredUpload } from "@/lib/chat/uploads";
 import { isUuid } from "@/lib/profiles/profile";
 import { notifyNewMessage, previewForPush, schedulePush } from "@/lib/push";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
@@ -339,8 +340,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
  *
  * Body {
  *   text?: string,
- *   imagePath?: string,                 from POST .../image
- *   file?: { path, name, size, type },  from POST .../files
+ *   imagePath?: string,                 from POST .../uploads
+ *   file?: { path, name, size, type },  from POST .../uploads
  *   replyToId?: string
  * }
  */
@@ -536,6 +537,29 @@ export async function POST(request: Request, { params }: RouteContext) {
 
   if (blocked) {
     return jsonError(blocked, 403);
+  }
+
+  /* ---------- the uploads arrived, and are what they claim ---------- */
+
+  const [storedImage, storedFile] = await Promise.all([
+    imagePath ? checkStoredUpload(supabase, IMAGE_BUCKET, imagePath) : null,
+    fileFields ? checkStoredUpload(supabase, FILE_BUCKET, fileFields.file_path) : null,
+  ]);
+
+  if (storedImage && !storedImage.ok) {
+    return jsonError(storedImage.message, 400);
+  }
+
+  if (fileFields && storedFile) {
+    if (!storedFile.ok) {
+      return jsonError(storedFile.message, 400);
+    }
+
+    if (storedFile.type !== fileFields.file_type) {
+      return jsonError("Invalid file", 400);
+    }
+
+    fileFields.file_size = storedFile.size;
   }
 
   const mentions = text
