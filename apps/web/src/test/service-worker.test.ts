@@ -71,12 +71,13 @@ const fakeCaches = {
 function startWorker() {
   const listeners = new Map<string, (event: never) => void>();
   const preload = { enable: vi.fn(async () => undefined) };
+  const showNotification = vi.fn(async () => undefined);
   const scope = {
     location: new URL("/sw.js", APP),
     addEventListener: (type: string, listener: (event: never) => void) => listeners.set(type, listener),
     skipWaiting: vi.fn(),
     clients: { claim: vi.fn(async () => undefined), matchAll: async () => [], openWindow: vi.fn() },
-    registration: { navigationPreload: preload },
+    registration: { navigationPreload: preload, showNotification },
   };
   const source = readFileSync(path.resolve(import.meta.dirname, "../../public/sw.js"), "utf8");
 
@@ -84,6 +85,15 @@ function startWorker() {
 
   return {
     preload,
+    showNotification,
+    async push(payload: object) {
+      const work: Promise<unknown>[] = [];
+      listeners.get("push")!({
+        data: { json: () => payload },
+        waitUntil: (task: Promise<unknown>) => work.push(task),
+      } as never);
+      await Promise.all(work);
+    },
     async activate() {
       const work: Promise<unknown>[] = [];
       listeners.get("activate")!({ waitUntil: (task: Promise<unknown>) => work.push(task) } as never);
@@ -264,5 +274,16 @@ describe("opening the app", () => {
 
     expect([...stores.keys()]).toEqual(["someone-elses"]);
     expect(worker.preload.enable).toHaveBeenCalled();
+  });
+});
+
+describe("a push notification", () => {
+  it.each(["message", "call"])("asks the device to play its sound for a %s", async (kind) => {
+    await worker.push({ title: "Dara", body: "Hello", tag: "t", url: "/", kind });
+
+    expect(worker.showNotification).toHaveBeenCalledWith(
+      "Dara",
+      expect.objectContaining({ silent: false, renotify: true }),
+    );
   });
 });

@@ -114,6 +114,7 @@ import { isImageType, validateAttachment } from "@/lib/chat/attachments";
 import { shrinkPhoto } from "@/lib/shrink-photo";
 import {
   formatDocumentTitle,
+  keepSoundUnlocked,
   playNotificationSound,
   showDesktopNotification,
 } from "@/lib/chat/notifications";
@@ -1164,6 +1165,8 @@ const currentUserIdRef = useRef<string | null>(null);
   /* ==========================================================
    * PWA: service worker + notification clicks
    * ========================================================== */
+
+  useEffect(() => keepSoundUnlocked(), []);
 
   // selectConversationRef is kept current further below.
   useEffect(() => {
