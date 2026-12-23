@@ -38,3 +38,5 @@ create index if not exists scheduled_messages_conversation_sender_idx
 -- No policies: nobody but the service role gets in.
 alter table public.scheduled_messages enable row level security;
 revoke all on public.scheduled_messages from public, anon, authenticated;
+-- New tables don't reach the server's role by themselves: grant it.
+grant select, insert, update, delete on public.scheduled_messages to service_role;

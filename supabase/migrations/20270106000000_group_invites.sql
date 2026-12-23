@@ -28,3 +28,5 @@ create table if not exists public.group_invites (
 -- No policies: nobody but the service role gets in.
 alter table public.group_invites enable row level security;
 revoke all on public.group_invites from public, anon, authenticated;
+-- New tables don't reach the server's role by themselves: grant it.
+grant select, insert, update, delete on public.group_invites to service_role;

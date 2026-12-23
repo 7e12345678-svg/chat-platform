@@ -24,7 +24,10 @@ beforeAll(async () => {
   await db.exec(`
     create role anon; create role authenticated; create role service_role bypassrls;
     grant usage on schema public to anon, authenticated, service_role;
-    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    -- Like the real project: new tables reach signed-in people and visitors
+    -- by default (the migration must close them), but not the server's role
+    -- (the migration must grant it).
+    alter default privileges in schema public grant all on tables to anon, authenticated;
     create schema auth;
     create table auth.users (id uuid primary key);
     create table public.conversations (id text primary key, kind text);
@@ -93,5 +96,18 @@ describe("scheduled_messages", () => {
       await expect(insert("Sneaky")).rejects.toThrow(/permission denied/);
       await db.exec("reset role");
     }
+  });
+
+  it("lets the server (service role) read, add, change and remove messages", async () => {
+    await db.exec("set role service_role");
+
+    const { rows: added } = await insert("See you at 8");
+    const id = (added[0] as { id: string }).id;
+    await db.query("update public.scheduled_messages set content = 'See you at 9' where id = $1", [id]);
+    const { rows } = await db.query("select content from public.scheduled_messages");
+    expect(rows).toEqual([{ content: "See you at 9" }]);
+    await db.query("delete from public.scheduled_messages where id = $1", [id]);
+
+    await db.exec("reset role");
   });
 });
