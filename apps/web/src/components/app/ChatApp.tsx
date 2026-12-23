@@ -4217,6 +4217,7 @@ const handleRetryMessage = (localId: string) => {
             selectedConversationId={
               selectedConversationId
             }
+            isChatOnScreen={isChatOnScreen}
             onSelectConversation={
               handleSelectConversation
             }

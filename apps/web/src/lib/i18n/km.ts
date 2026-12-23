@@ -58,6 +58,7 @@ export const km: Record<string, string> = {
   "Online": "កំពុងអនឡាញ",
   "Offline": "ក្រៅបណ្តាញ",
   "typing...": "កំពុងវាយ...",
+  "Draft:": "សេចក្ដីព្រាង:",
   "Last seen {when}": "បានឃើញចុងក្រោយ {when}",
   "Last seen just now": "បានឃើញទើបតែឥឡូវនេះ",
   "Last seen {n} minute ago": "បានឃើញ {n} នាទីមុន",
@@ -278,6 +279,7 @@ export const km: Record<string, string> = {
   "Attachment": "ឯកសារភ្ជាប់",
   "Play": "ចាក់",
   "Pause": "ផ្អាក",
+  "Playback speed": "ល្បឿនចាក់",
   "Can't play this audio": "មិនអាចចាក់សំឡេងនេះបានទេ",
 
   /* ---------------- stickers / gifs / polls ---------------- */

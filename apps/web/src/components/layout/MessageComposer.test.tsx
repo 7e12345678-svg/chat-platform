@@ -479,3 +479,50 @@ describe("MessageComposer: schedule a message for later", () => {
     expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("Hello?");
   });
 });
+
+describe("MessageComposer: drafts", () => {
+  beforeEach(() => window.localStorage.clear());
+  afterEach(cleanup);
+
+  const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+
+  it("keeps unsent text for its own chat", () => {
+    const { rerender } = render(<MessageComposer key="a" draftKey="a" onSendMessage={vi.fn()} />);
+    type("half a sent");
+
+    rerender(<MessageComposer key="b" draftKey="b" onSendMessage={vi.fn()} />);
+    expect(box().value).toBe("");
+
+    rerender(<MessageComposer key="a2" draftKey="a" onSendMessage={vi.fn()} />);
+    expect(box().value).toBe("half a sent");
+  });
+
+  it("forgets the draft once sent", () => {
+    const onSendMessage = vi.fn();
+    const { unmount } = render(<MessageComposer draftKey="a" onSendMessage={onSendMessage} />);
+    type("hello");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(onSendMessage).toHaveBeenCalledWith("hello", undefined);
+    unmount();
+
+    render(<MessageComposer draftKey="a" onSendMessage={vi.fn()} />);
+    expect(box().value).toBe("");
+  });
+
+  it("keeps a picked @mention in the draft", () => {
+    const { unmount } = render(
+      <MessageComposer
+        draftKey="a"
+        onSendMessage={vi.fn()}
+        mentionCandidates={[{ id: "1", username: "dara", displayName: "Dara" }]}
+      />,
+    );
+    type("@da");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    unmount();
+
+    render(<MessageComposer draftKey="a" onSendMessage={vi.fn()} />);
+    expect(box().value).toBe("@dara ");
+  });
+});

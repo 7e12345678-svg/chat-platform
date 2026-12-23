@@ -3044,6 +3044,7 @@ useEffect(() => {
 )}
 
       <MessageComposer
+  draftKey={conversationId}
   onSendMessage={handleComposerSendMessage}
   onTypingChange={onTypingChange}
   onSelectFile={onSelectFile}

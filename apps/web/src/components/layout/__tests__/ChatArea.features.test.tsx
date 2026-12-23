@@ -664,3 +664,22 @@ describe("ChatArea: scheduled messages", () => {
     expect(screen.getByRole("button", { name: "Schedule message" })).toBeTruthy();
   });
 });
+
+describe("ChatArea: drafts", () => {
+  it("still has what I was typing when I come back to the chat", () => {
+    window.localStorage.clear();
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+
+    const first = render(<ChatArea {...baseProps} messages={[]} />);
+    fireEvent.change(box(), { target: { value: "half a sent" } });
+    first.unmount();
+
+    const other = render(<ChatArea {...baseProps} conversationId="c2" messages={[]} />);
+    expect(box().value).toBe("");
+    other.unmount();
+
+    render(<ChatArea {...baseProps} messages={[]} />);
+    expect(box().value).toBe("half a sent");
+    window.localStorage.clear();
+  });
+});
