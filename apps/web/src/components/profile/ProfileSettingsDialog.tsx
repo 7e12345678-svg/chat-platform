@@ -7,6 +7,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { AccountSettings } from "@/components/profile/AccountSettings";
 import { AppearanceSettings } from "@/components/profile/AppearanceSettings";
 import { SecuritySettings } from "@/components/profile/SecuritySettings";
+import { SupportSettings } from "./SupportSettings";
 import {
   getInitial,
   type MessagePrivacy,
@@ -30,6 +31,8 @@ export interface ProfileSettingsDialogProps {
   onProfileChange: (profile: SettingsProfile) => void;
   /** Called after the account was deleted. Without it, no Account section. */
   onAccountDeleted?: () => void;
+  /** Start at Help & support. */
+  openSupport?: boolean;
 }
 
 const ACCEPTED_IMAGE_TYPES = "image/png,image/jpeg,image/webp,image/gif";
@@ -74,6 +77,7 @@ function ProfileSettingsContent({
   onClose,
   onProfileChange,
   onAccountDeleted,
+  openSupport = false,
 }: ProfileSettingsDialogProps & { profile: SettingsProfile }) {
   const savedPrivacy: MessagePrivacy = profile.messagePrivacy ?? "everyone";
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -417,6 +421,8 @@ function ProfileSettingsContent({
         <AppearanceSettings />
 
         {onAccountDeleted && <SecuritySettings />}
+
+        <SupportSettings open={openSupport} />
 
         {onAccountDeleted && <AccountSettings onAccountDeleted={onAccountDeleted} />}
       </div>

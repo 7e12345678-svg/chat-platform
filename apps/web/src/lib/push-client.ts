@@ -48,13 +48,30 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return registration ? registration.pushManager.getSubscription() : null;
 }
 
+/**
+ * Made with the server's current key? With another one (the keys
+ * were changed) nothing sent to it would ever arrive.
+ */
+function hasCurrentKey(subscription: PushSubscription): boolean {
+  const key = subscription.options?.applicationServerKey;
+
+  if (!key) {
+    return true;
+  }
+
+  const mine = new Uint8Array(key);
+  const current = base64UrlToBytes(VAPID_PUBLIC_KEY);
+
+  return mine.length === current.length && mine.every((byte, index) => byte === current[index]);
+}
+
 export async function getPushState(): Promise<PushState> {
   if (!isPushSupported()) return "unsupported";
   if (!VAPID_PUBLIC_KEY) return "not-configured";
   if (Notification.permission === "denied") return "denied";
 
   const subscription = await currentSubscription().catch(() => null);
-  return subscription && Notification.permission === "granted" ? "on" : "off";
+  return subscription && Notification.permission === "granted" && hasCurrentKey(subscription) ? "on" : "off";
 }
 
 async function saveSubscription(subscription: PushSubscription): Promise<boolean> {
@@ -88,8 +105,15 @@ export async function enablePush(): Promise<string | null> {
   try {
     // Subscribing needs an active worker; a fresh one may still be installing.
     const registration = await navigator.serviceWorker.ready;
+    let existing = await registration.pushManager.getSubscription();
+
+    if (existing && !hasCurrentKey(existing)) {
+      await existing.unsubscribe();
+      existing = null;
+    }
+
     const subscription =
-      (await registration.pushManager.getSubscription()) ??
+      existing ??
       (await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: base64UrlToBytes(VAPID_PUBLIC_KEY),
@@ -118,6 +142,26 @@ export async function disablePush(): Promise<void> {
   await subscription.unsubscribe().catch(() => undefined);
 }
 
+/** Send a test notification to this device. Returns an error or null. */
+export async function sendTestPush(): Promise<string | null> {
+  const failed = "The notification could not be sent. Check your connection and try again.";
+
+  try {
+    const subscription = await currentSubscription();
+    const response = await fetch("/api/push/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: subscription?.endpoint ?? "" }),
+    });
+    const result = await response.json().catch(() => null);
+
+    return response.ok ? null : (result?.message ?? failed);
+  } catch (error) {
+    console.error("Test notification failed:", error);
+    return failed;
+  }
+}
+
 /** Re-save an existing subscription (e.g. after signing in again). */
 export async function syncPushSubscription(): Promise<void> {
   if (!isPushSupported() || !VAPID_PUBLIC_KEY || Notification.permission !== "granted") {
@@ -126,7 +170,7 @@ export async function syncPushSubscription(): Promise<void> {
 
   const subscription = await currentSubscription().catch(() => null);
 
-  if (subscription) {
+  if (subscription && hasCurrentKey(subscription)) {
     await saveSubscription(subscription).catch(() => undefined);
   }
 }

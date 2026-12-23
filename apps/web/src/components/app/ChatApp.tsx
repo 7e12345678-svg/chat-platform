@@ -59,6 +59,7 @@ import { StoriesBar } from "@/components/stories/StoriesBar";
 import type { StoryViewerEntry } from "@/components/stories/StoryViewer";
 import type { StoryFeed, StoryGroup } from "@/lib/stories";
 import { LIVE_PARAM, type LiveFeed } from "@/lib/live/shared";
+import { SUPPORT_PARAM } from "@/lib/support-shared";
 import type {
   FriendAction,
   UserStatus,
@@ -361,6 +362,23 @@ const takeRequestedLiveId = (): string | null => {
   url.searchParams.delete(LIVE_PARAM);
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   return isUuid(id) ? id : null;
+};
+
+let requestedSupport: boolean | undefined;
+
+/** The ?support=1 of an "answered" notification, read once per page load. */
+const takeRequestedSupport = (): boolean => {
+  if (requestedSupport === undefined && typeof window !== "undefined") {
+    const url = new URL(window.location.href);
+    requestedSupport = url.searchParams.has(SUPPORT_PARAM);
+
+    if (requestedSupport) {
+      url.searchParams.delete(SUPPORT_PARAM);
+      window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    }
+  }
+
+  return requestedSupport ?? false;
 };
 
 let requestedInviteCode: string | null | undefined;
@@ -801,7 +819,9 @@ export default function ChatApp() {
    * ========================================================== */
 
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(takeRequestedSupport);
+  // Settings were opened to read an answer from the admins.
+  const [isSupportOpen, setIsSupportOpen] = useState(takeRequestedSupport);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isStatusOpen, setIsStatusOpen] = useState(false);
 
@@ -1192,6 +1212,13 @@ const currentUserIdRef = useRef<string | null>(null);
         // "{name} is live": watch it.
         if (liveId && isUuid(liveId)) {
           setWatchingLiveId(liveId);
+          return;
+        }
+
+        // The admins answered: Settings → Help & support.
+        if (new URLSearchParams(search).has(SUPPORT_PARAM)) {
+          setIsSupportOpen(true);
+          setIsSettingsOpen(true);
           return;
         }
 
@@ -4750,7 +4777,11 @@ const handleRetryMessage = (localId: string) => {
         <ProfileSettingsDialog
           open
           profile={profile}
-          onClose={() => setIsSettingsOpen(false)}
+          openSupport={isSupportOpen}
+          onClose={() => {
+            setIsSettingsOpen(false);
+            setIsSupportOpen(false);
+          }}
           onAccountDeleted={() => router.replace("/auth/login")}
           onProfileChange={(updated) => {
             setProfile(updated);

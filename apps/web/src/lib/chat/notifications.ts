@@ -7,14 +7,28 @@
 
 export interface NotificationSettings {
   desktop: boolean;
+  /** For messages. */
   sound: boolean;
+  /** For incoming calls. */
+  callSound: boolean;
+  ringtone: RingtoneId;
 }
+
+export type RingtoneId = "classic" | "bell" | "soft";
+
+export const RINGTONES: { id: RingtoneId; name: string }[] = [
+  { id: "classic", name: "Classic" },
+  { id: "bell", name: "Bell" },
+  { id: "soft", name: "Soft" },
+];
 
 const STORAGE_KEY = "chat-notification-settings";
 
 const DEFAULT_SETTINGS: NotificationSettings = {
   desktop: true,
   sound: true,
+  callSound: true,
+  ringtone: "classic",
 };
 
 export function getNotificationSettings(): NotificationSettings {
@@ -30,6 +44,9 @@ export function getNotificationSettings(): NotificationSettings {
     return {
       desktop: stored?.desktop ?? DEFAULT_SETTINGS.desktop,
       sound: stored?.sound ?? DEFAULT_SETTINGS.sound,
+      // One switch used to be for both.
+      callSound: stored?.callSound ?? stored?.sound ?? DEFAULT_SETTINGS.callSound,
+      ringtone: RINGTONES.find(({ id }) => id === stored?.ringtone)?.id ?? DEFAULT_SETTINGS.ringtone,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -143,14 +160,22 @@ const DING: Tone[] = [
   { frequency: 1320, at: 0.12, duration: 0.18 },
 ];
 
-/** Two rising phrases, about 1.6 seconds: not to be taken for a message. */
-const RING: Tone[] = [0, 0.8].flatMap((phrase) =>
-  [659, 784, 988, 1319].map((frequency, index) => ({
-    frequency,
-    at: phrase + index * 0.15,
-    duration: 0.28,
-  })),
-);
+/** About 1.6 seconds each: not to be taken for a message. */
+const RINGS: Record<RingtoneId, Tone[]> = {
+  // Two rising phrases.
+  classic: [0, 0.8].flatMap((phrase) =>
+    [659, 784, 988, 1319].map((frequency, index) => ({ frequency, at: phrase + index * 0.15, duration: 0.28 })),
+  ),
+  // An old telephone: two notes in quick turns.
+  bell: [0, 0.9].flatMap((phrase) =>
+    [0, 1, 2, 3, 4, 5].map((index) => ({ frequency: index % 2 ? 1175 : 1480, at: phrase + index * 0.1, duration: 0.14 })),
+  ),
+  // Three slow notes.
+  soft: [523, 659, 784].map((frequency, index) => ({ frequency, at: index * 0.45, duration: 0.7 })),
+};
+
+const DING_VOLUME = 0.15;
+const RING_VOLUME = 0.3;
 
 let audioContext: AudioContext | null = null;
 
@@ -195,7 +220,7 @@ function playTones(tones: Tone[], volume: number): () => void {
   };
 
   try {
-    const context = getNotificationSettings().sound ? getAudioContext() : null;
+    const context = getAudioContext();
 
     if (context?.state === "running") {
       start(context);
@@ -225,15 +250,31 @@ function playTones(tones: Tone[], volume: number): () => void {
 
 /** A short two-tone "ding" for a message. */
 export function playNotificationSound() {
-  playTones(DING, 0.15);
+  if (getNotificationSettings().sound) {
+    playTones(DING, DING_VOLUME);
+  }
+}
+
+let stopPreview: () => void = () => undefined;
+
+/** Play one sound once, also when it is turned off (settings). */
+export function previewSound(sound: "message" | RingtoneId) {
+  stopPreview();
+  stopPreview = sound === "message" ? playTones(DING, DING_VOLUME) : playTones(RINGS[sound], RING_VOLUME);
 }
 
 /** Ring for an incoming call until the returned function is called. */
 export function startRingtone(): () => void {
-  let stopRing = playTones(RING, 0.3);
+  const { callSound, ringtone } = getNotificationSettings();
+
+  if (!callSound) {
+    return () => undefined;
+  }
+
+  let stopRing = playTones(RINGS[ringtone], RING_VOLUME);
 
   const intervalId = setInterval(() => {
-    stopRing = playTones(RING, 0.3);
+    stopRing = playTones(RINGS[ringtone], RING_VOLUME);
   }, RING_INTERVAL_MS);
 
   return () => {
@@ -250,7 +291,8 @@ export function startRingtone(): () => void {
 export function keepSoundUnlocked(): () => void {
   const wake = () => {
     try {
-      const context = getNotificationSettings().sound ? getAudioContext() : null;
+      const { sound, callSound } = getNotificationSettings();
+      const context = sound || callSound ? getAudioContext() : null;
 
       if (context && context.state !== "running") {
         void context.resume().catch(() => undefined);

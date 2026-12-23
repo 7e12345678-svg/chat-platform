@@ -5,7 +5,7 @@
  *   { title, body, tag, url, conversationId?, kind }
  *
  * - No notification while the app is open and focused (the page
- *   shows its own toast/sound instead).
+ *   shows its own toast/sound instead), except a test.
  * - Clicking a notification focuses an open window and opens the
  *   conversation, or opens a new window at payload.url.
  *
@@ -192,7 +192,8 @@ self.addEventListener("push", (event) => {
 
   event.waitUntil(
     (async () => {
-      if (await hasFocusedWindow()) {
+      // A test is asked for in the open app: always shown.
+      if (payload.kind !== "test" && (await hasFocusedWindow())) {
         return;
       }
 

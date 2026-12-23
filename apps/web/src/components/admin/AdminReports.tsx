@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Gauge, LayoutDashboard, Newspaper, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, Gauge, LayoutDashboard, LifeBuoy, Newspaper, ShieldCheck, Trash2 } from "lucide-react";
 
 import { AdminsOnly } from "@/components/admin/AdminsOnly";
 import { getLocale, t } from "@/lib/i18n";
@@ -148,6 +148,9 @@ export default function AdminReports() {
           </Link>
           <Link href="/admin/speed" className="rounded-md p-1.5 text-(--text-secondary) hover:bg-(--surface-hover)" aria-label={t("Speed")} title={t("Speed")}>
             <Gauge aria-hidden="true" size={20} />
+          </Link>
+          <Link href="/admin/support" className="rounded-md p-1.5 text-(--text-secondary) hover:bg-(--surface-hover)" aria-label={t("Help & support")} title={t("Help & support")}>
+            <LifeBuoy aria-hidden="true" size={20} />
           </Link>
         </div>
         <div className="flex gap-1 rounded-xl bg-(--surface) p-1" role="tablist">
