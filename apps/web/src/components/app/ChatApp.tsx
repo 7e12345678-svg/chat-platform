@@ -86,6 +86,7 @@ import type { FriendsOverview } from "@/lib/friends/friends";
 import type { ViewerImage } from "@/components/chat/ImageViewer";
 import type { ConversationMedia } from "@/components/layout/RightPanel";
 import { subscribeToMemberReads } from "@/lib/chat/realtime";
+import { useAutoTranslateSetting } from "@/lib/chat/useAutoTranslate";
 import { useCall } from "@/lib/calls/useCall";
 import {
   broadcastTyping,
@@ -3633,6 +3634,11 @@ const handleRetryMessage = (localId: string) => {
     : (activeConversation?.otherUser ?? null);
   const isActiveCompanion = isCompanion(activeOtherUser?.id);
 
+  // Translation uses the same Claude as the AI chat, which needs
+  // no translating: it answers in my language.
+  const autoTranslateOffered = companionReady === true && Boolean(activeConversation) && !isActiveCompanion;
+  const autoTranslate = useAutoTranslateSetting(selectedConversationId, autoTranslateOffered);
+
   const activePresence: UserPresence | undefined = activeOtherUser
     ? { status: onlineSet.has(activeOtherUser.id) ? "online" : "offline" }
     : undefined;
@@ -3963,6 +3969,7 @@ const handleRetryMessage = (localId: string) => {
     },
     // Translation uses the same Claude as the AI chat.
     canTranslate: companionReady === true,
+    autoTranslate: autoTranslate.setting,
     // The AI answers right away: nothing to schedule.
     canSchedule: !isActiveCompanion,
     onReportMessage: (message: Message) =>
@@ -4079,6 +4086,11 @@ const handleRetryMessage = (localId: string) => {
                 : undefined
             }
             onOpenInviteLink={() => setInviteDialogFor(selectedConversationId)}
+            autoTranslate={
+              autoTranslateOffered
+                ? { setting: autoTranslate.setting, onChange: autoTranslate.save }
+                : undefined
+            }
             relationship={
               activeOtherUser
                 ? getRelationship(friendsOverview, activeOtherUser.id)

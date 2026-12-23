@@ -400,3 +400,85 @@ describe("RightPanel: group invite link", () => {
     expect(screen.queryByRole("button", { name: "Invite link" })).toBeNull();
   });
 });
+
+describe("RightPanel: auto-translate", () => {
+  afterEach(cleanup);
+
+  const group: RightPanelConversation = { name: "Team", fallback: "T", kind: "group", otherUser: null, memberCount: 3 };
+  const toggle = () => screen.getByRole("checkbox", { name: "Auto-translate" }) as HTMLInputElement;
+
+  it("turns it on into the app's language, in 1:1 chats and groups", async () => {
+    const onChange = vi.fn(async () => null);
+
+    render(<RightPanel conversation={directConversation} autoTranslate={{ setting: null, onChange }} />);
+    expect(toggle().checked).toBe(false);
+    expect(screen.queryByRole("combobox", { name: "To" })).toBeNull();
+
+    fireEvent.click(toggle());
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ from: null, to: "en" }));
+    cleanup();
+
+    render(<RightPanel conversation={group} autoTranslate={{ setting: null, onChange }} />);
+    expect(toggle()).toBeTruthy();
+  });
+
+  it("shows the languages while it is on, and changes them", async () => {
+    const onChange = vi.fn(async () => null);
+    render(<RightPanel conversation={directConversation} autoTranslate={{ setting: { from: null, to: "km" }, onChange }} />);
+
+    expect(toggle().checked).toBe(true);
+    const from = screen.getByRole("combobox", { name: "From" }) as HTMLSelectElement;
+    const to = screen.getByRole("combobox", { name: "To" }) as HTMLSelectElement;
+    expect(from.value).toBe("");
+    expect(to.value).toBe("km");
+    // "From" never offers the language it translates into.
+    expect(Array.from(from.options).map((option) => option.textContent)).toEqual([
+      "Any language",
+      "English",
+      "Français",
+      "Español",
+      "Português (Brasil)",
+    ]);
+    expect(Array.from(to.options).map((option) => option.textContent)).toEqual(["ខ្មែរ", "English", "Français", "Español", "Português (Brasil)"]);
+    expect(screen.getByText("Messages from others show in ខ្មែរ. Only you see this.")).toBeTruthy();
+
+    fireEvent.change(from, { target: { value: "fr" } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ from: "fr", to: "km" }));
+
+    fireEvent.change(to, { target: { value: "es" } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ from: null, to: "es" }));
+  });
+
+  it("lets go of 'from' when 'to' becomes the same language", async () => {
+    const onChange = vi.fn(async () => null);
+    render(<RightPanel conversation={group} autoTranslate={{ setting: { from: "fr", to: "km" }, onChange }} />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: "To" }), { target: { value: "fr" } });
+
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ from: null, to: "fr" }));
+  });
+
+  it("turns it off", async () => {
+    const onChange = vi.fn(async () => null);
+    render(<RightPanel conversation={directConversation} autoTranslate={{ setting: { from: null, to: "fr" }, onChange }} />);
+
+    fireEvent.click(toggle());
+
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(null));
+  });
+
+  it("says why it couldn't be changed", async () => {
+    const onChange = vi.fn(async () => "Auto-translate isn't ready yet. Please try again later.");
+    render(<RightPanel conversation={directConversation} autoTranslate={{ setting: null, onChange }} />);
+
+    fireEvent.click(toggle());
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Auto-translate isn't ready yet. Please try again later.");
+  });
+
+  it("isn't there where it isn't offered (no Claude key, or the AI chat)", () => {
+    render(<RightPanel conversation={directConversation} />);
+
+    expect(screen.queryByRole("checkbox", { name: "Auto-translate" })).toBeNull();
+  });
+});
