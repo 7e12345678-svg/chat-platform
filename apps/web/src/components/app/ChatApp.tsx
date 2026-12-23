@@ -2756,35 +2756,35 @@ const handleSendMessage = async (
         fail(new ApiRequestError(validationError));
       }
 
-      const formData = new FormData();
-      formData.append("file", upload);
-
-      const uploadResponse = await fetch(
-        `/api/conversations/${conversationId}/${isImage ? "image" : "files"}`,
-        {
-          method: "POST",
-          body: formData,
-        },
+      // Straight to storage: too big a file for our own server (4.5 MB).
+      const prepared = await apiRequest<{ path: string; signedUrl: string }>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/uploads`,
+        { method: "POST", body: JSON.stringify({ name: upload.name, type: upload.type, size: upload.size }) },
+        "Could not start the upload",
       );
 
-      const uploadResult = await uploadResponse
-        .json()
-        .catch(() => null);
-
-      if (uploadResponse.status === 401) {
-        fail(new AuthRequiredError("Authentication required"));
+      if (!prepared.ok) {
+        fail(
+          prepared.status === 401
+            ? new AuthRequiredError("Authentication required")
+            : new ApiRequestError(prepared.message),
+        );
       }
 
-      if (!uploadResponse.ok || !uploadResult?.data?.path) {
-        fail(new ApiRequestError(
-          uploadResult?.message || "Failed to upload file",
-        ));
+      const { path, signedUrl } = prepared.data;
+      const uploaded = await attempt(
+        () => uploadToSignedUrl(signedUrl, upload).then(() => true),
+        () => false,
+      );
+
+      if (!uploaded) {
+        fail(new ApiRequestError(t("Upload failed. Please try again.")));
       }
 
-      if (isImage) {
-        imagePath = uploadResult.data.path;
+      if (isImageType(upload.type)) {
+        imagePath = path;
       } else {
-        uploadedFile = uploadResult.data;
+        uploadedFile = { path, name: upload.name.slice(0, 200), size: upload.size, type: upload.type };
       }
     }
 

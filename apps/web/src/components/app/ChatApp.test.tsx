@@ -19,6 +19,7 @@ const realtime = vi.hoisted(() => ({
   typing: null as null | ((isTyping: boolean) => void),
 }));
 const playSound = vi.hoisted(() => vi.fn());
+const uploadToSignedUrl = vi.hoisted(() => vi.fn<(url: string, file: File) => Promise<void>>(async () => undefined));
 const shrinkPhoto = vi.hoisted(() => vi.fn(async (file: File) => file));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
@@ -64,6 +65,11 @@ vi.mock("@/lib/chat/notifications", async (original) => ({
   ...(await original<typeof import("@/lib/chat/notifications")>()),
   playNotificationSound: playSound,
   showDesktopNotification: vi.fn(),
+}));
+
+vi.mock("@/lib/posts-client", async (original) => ({
+  ...(await original<typeof import("@/lib/posts-client")>()),
+  uploadToSignedUrl,
 }));
 
 vi.mock("@/lib/shrink-photo", async (original) => ({
@@ -539,7 +545,7 @@ describe("ChatApp on a computer", () => {
   it("shows a photo in the chat at once, and uploads a smaller one", async () => {
     let finish: (file: File) => void = () => undefined;
     shrinkPhoto.mockImplementationOnce(() => new Promise<File>((resolve) => (finish = resolve)));
-    replies["POST /api/conversations/c1/image"] = () => json({ path: "me/c1/small.jpg" });
+    replies["POST /api/conversations/c1/uploads"] = () => json({ path: "me/c1/small.jpg", signedUrl: "https://storage.test/put" });
     replies["POST /api/conversations/c1/messages"] = () =>
       json({ id: "saved", sender: "me", senderId: ME, text: "", imageUrl: "https://storage.test/small.jpg", createdAt: new Date().toISOString(), status: "sent" });
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:camera", revokeObjectURL: () => undefined }));
@@ -551,15 +557,43 @@ describe("ChatApp on a computer", () => {
 
     await waitFor(() => expect(shrinkPhoto).toHaveBeenCalledWith(camera));
     expect(document.querySelector('img[src="blob:camera"]')).toBeTruthy();
-    expect(requests).not.toContain("POST /api/conversations/c1/image");
+    expect(requests).not.toContain("POST /api/conversations/c1/uploads");
 
     const small = new File(["small"], "camera.jpg", { type: "image/jpeg" });
     finish(small);
     await waitFor(() => expect(requests).toContain("POST /api/conversations/c1/messages"));
-    expect((bodies.get("POST /api/conversations/c1/image") as FormData).get("file")).toHaveProperty("size", small.size);
+    // Straight to storage: our server only sees its name, type and size.
+    expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/uploads")))).toEqual({
+      name: "camera.jpg",
+      type: "image/jpeg",
+      size: small.size,
+    });
+    expect(uploadToSignedUrl).toHaveBeenCalledWith("https://storage.test/put", small);
+    expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/messages")))).toMatchObject({ imagePath: "me/c1/small.jpg" });
     // The saved message takes the place of the one shown while sending.
     await waitFor(() => expect(document.querySelector('img[src="https://storage.test/small.jpg"]')).toBeTruthy());
     expect(document.querySelector('img[src="blob:camera"]')).toBeNull();
+  });
+
+  it("keeps a file that didn't get through as not sent, and sends it again on a tap", async () => {
+    replies["POST /api/conversations/c1/uploads"] = () => json({ path: "me/c1/plan.pdf", signedUrl: "https://storage.test/put" });
+    replies["POST /api/conversations/c1/messages"] = () =>
+      json({ id: "saved", sender: "me", senderId: ME, text: "", file: { name: "plan.pdf", size: 4, type: "application/pdf", url: null }, createdAt: new Date().toISOString(), status: "sent" });
+    uploadToSignedUrl.mockRejectedValueOnce(new Error("Upload failed (500)"));
+
+    render(<ChatApp />);
+    const plan = new File(["plan"], "plan.pdf", { type: "application/pdf" });
+    await userEvent.upload(await screen.findByLabelText("Attach image"), plan);
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    expect(await screen.findByText("Upload failed. Please try again.")).toBeTruthy();
+    expect(requests).not.toContain("POST /api/conversations/c1/messages");
+
+    await userEvent.click(await screen.findByRole("button", { name: /not sent/i }));
+    await waitFor(() => expect(requests).toContain("POST /api/conversations/c1/messages"));
+    expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/messages")))).toMatchObject({
+      file: { path: "me/c1/plan.pdf", name: "plan.pdf", size: 4, type: "application/pdf" },
+    });
   });
 });
 
