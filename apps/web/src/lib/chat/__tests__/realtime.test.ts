@@ -8,16 +8,21 @@ import {
 
 import {
   subscribeToCallSignals,
+  subscribeToFriendRequests,
   subscribeToInbox,
+  subscribeToMemberReads,
   subscribeToMembershipChanges,
   subscribeToMessages,
+  subscribeToReactions,
 } from "../realtime";
 
 const subscribeMock = vi.fn();
+const unsubscribeMock = vi.fn();
 
 const channel = {
   on: vi.fn(),
   subscribe: subscribeMock,
+  unsubscribe: unsubscribeMock,
 };
 
 const onMock = channel.on;
@@ -63,72 +68,17 @@ describe("subscribeToMessages", () => {
     setAuthMock.mockResolvedValue(undefined);
   });
 
-  it("subscribes to new messages for the selected conversation", async () => {
-    const onMessage = vi.fn();
+  it("signs in to Realtime, then listens", async () => {
+    subscribeToMessages("sopheak", vi.fn());
 
-    subscribeToMessages(
-      "sopheak",
-      onMessage,
-    );
-
-    expect(channelMock).toHaveBeenCalled();
-
-    expect(onMock).toHaveBeenCalledWith(
-      "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "messages",
-        filter:
-          "conversation_id=eq.sopheak",
-      },
-      expect.any(Function),
-    );
-
-    /*
-     * Realtime auth is async:
-     * getSession() → setAuth() → subscribe()
-     */
-    await new Promise((resolve) =>
-      setTimeout(resolve, 0),
-    );
-
-    expect(getSessionMock).toHaveBeenCalled();
-
-    expect(setAuthMock).toHaveBeenCalledWith(
-      "test-access-token",
-    );
-
-    expect(subscribeMock).toHaveBeenCalled();
+    await vi.waitFor(() => expect(subscribeMock).toHaveBeenCalled());
+    expect(setAuthMock).toHaveBeenCalledWith("test-access-token");
   });
 
-  it("passes the inserted message to onMessage", () => {
-    const onMessage = vi.fn();
+  it("leaves new messages to the inbox, so each one comes once", () => {
+    subscribeToMessages("sopheak", vi.fn());
 
-    subscribeToMessages(
-      "sopheak",
-      onMessage,
-    );
-
-    const insertCallback =
-      onMock.mock.calls[0][2];
-
-    const message = {
-      id: "message-1",
-      conversation_id: "sopheak",
-      sender_id: "user-1",
-      content: "Hello realtime",
-      status: "sent",
-    };
-
-    insertCallback({
-      eventType: "INSERT",
-      new: message,
-    });
-
-    expect(onMessage).toHaveBeenCalledWith(
-      message,
-    );
+    expect(onMock.mock.calls.map(([, filter]) => filter.event)).toEqual(["UPDATE"]);
   });
 
   it("passes an updated message to onMessage", () => {
@@ -140,7 +90,7 @@ describe("subscribeToMessages", () => {
     );
 
     const updateCallback =
-      onMock.mock.calls[1][2];
+      onMock.mock.calls[0][2];
 
     const message = {
       id: "message-1",
@@ -244,6 +194,18 @@ describe("subscribeToInbox", () => {
     tell("SUBSCRIBED");
     expect(onReconnect).toHaveBeenCalledTimes(1);
   });
+
+  it("also tells when the first try failed: messages came in meanwhile", async () => {
+    const onReconnect = vi.fn();
+    subscribeToInbox(vi.fn(), onReconnect);
+
+    await vi.waitFor(() => expect(subscribeMock).toHaveBeenCalled());
+    const tell = subscribeMock.mock.calls[0][0] as (status: string) => void;
+
+    tell("TIMED_OUT");
+    tell("SUBSCRIBED");
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("subscribeToMembershipChanges", () => {
@@ -319,5 +281,48 @@ describe("subscribeToCallSignals", () => {
 
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+describe("leaving before the channel is open", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setAuthMock.mockResolvedValue(undefined);
+  });
+
+  const session = { data: { session: { access_token: "test-access-token", user: { id: "user-1" } } }, error: null };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  // Opening it after all would leave it open on the server for good.
+  it.each([
+    ["messages", () => subscribeToMessages("c1", vi.fn())],
+    ["reactions", () => subscribeToReactions(vi.fn())],
+    ["inbox", () => subscribeToInbox(vi.fn())],
+    ["memberships", () => subscribeToMembershipChanges(vi.fn())],
+    ["friend requests", () => subscribeToFriendRequests(vi.fn())],
+    ["call signals", () => subscribeToCallSignals("user-1", vi.fn())],
+    ["read positions", () => subscribeToMemberReads("c1", vi.fn())],
+  ])("never opens it: %s", async (_name, subscribe) => {
+    getSessionMock.mockResolvedValue(session);
+
+    subscribe().unsubscribe();
+    await settle();
+
+    expect(subscribeMock).not.toHaveBeenCalled();
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never opens it when leaving while Realtime signs in", async () => {
+    getSessionMock.mockResolvedValue(session);
+    let signedIn = () => undefined as void;
+    setAuthMock.mockReturnValue(new Promise<void>((resolve) => (signedIn = resolve)));
+
+    const channel = subscribeToMessages("c1", vi.fn());
+    await vi.waitFor(() => expect(setAuthMock).toHaveBeenCalled());
+    channel.unsubscribe();
+    signedIn();
+    await settle();
+
+    expect(subscribeMock).not.toHaveBeenCalled();
   });
 });

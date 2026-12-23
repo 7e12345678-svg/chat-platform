@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   addNewestPage,
+  replaceWithPage,
+  replaceLocalMessage,
   appendMessage,
   describeMessageForPreview,
   isPendingMessage,
@@ -364,5 +366,80 @@ describe("addNewestPage: the newest messages again, after a pause", () => {
   it("says so when too much was missed for the two to connect", () => {
     expect(addNewestPage([message("old", 1)], [message("x", 30), message("y", 31)])).toBeNull();
     expect(addNewestPage([message("old", 1)], [])).toBeNull();
+  });
+});
+
+describe("messages stay in the order they were sent", () => {
+  const at = (id: string, second: number, more: object = {}) => ({
+    id,
+    sender: "other" as const,
+    text: id,
+    time: "8:00 AM",
+    createdAt: `2026-12-20T08:00:${String(second).padStart(2, "0")}.000Z`,
+    ...more,
+  });
+  const mine = (id: string, second: number, status: "sending" | "failed" | "sent" = "sending") =>
+    at(id, second, { sender: "me" as const, status, text: id.replace("local-", "") });
+  const ids = (messages: { id: string }[]) => messages.map(({ id }) => id);
+
+  it("puts a photo that took longer to load before the text sent after it", () => {
+    expect(ids(upsertMessage([at("a", 1), at("text", 3)], at("photo", 2)))).toEqual(["a", "photo", "text"]);
+  });
+
+  it("keeps the order of arrival for the same moment, or without a time", () => {
+    expect(ids(upsertMessage([at("a", 1)], at("b", 1)))).toEqual(["a", "b"]);
+    expect(ids(upsertMessage([at("a", 1)], at("b", 0, { createdAt: undefined })))).toEqual(["a", "b"]);
+  });
+
+  it("isn't confused by a sending copy, whose time is this device's clock", () => {
+    expect(ids(upsertMessage([at("a", 1), mine("local-x", 0)], at("b", 2)))).toEqual(["a", "local-x", "b"]);
+    expect(ids(upsertMessage([at("a", 1), mine("local-x", 59)], at("b", 2)))).toEqual(["a", "local-x", "b"]);
+  });
+
+  it("keeps two quick messages in order when the first one is saved", () => {
+    const list = [at("a", 1), mine("local-1", 2), mine("local-2", 3)];
+
+    expect(ids(replaceLocalMessage(list, "local-1", { ...mine("saved-1", 2, "sent"), text: "1" }))).toEqual(["a", "saved-1", "local-2"]);
+  });
+
+  it("moves my message behind one that was saved before it", () => {
+    const list = [mine("local-1", 1), at("b", 2)];
+
+    expect(ids(replaceLocalMessage(list, "local-1", mine("saved-1", 3, "sent")))).toEqual(["b", "saved-1"]);
+  });
+
+  it("shows my message once when Realtime was faster than the answer", () => {
+    const saved = { ...mine("saved-1", 2, "sent"), text: "1" };
+    const fromRealtime = upsertMessage([mine("local-1", 2)], saved);
+
+    expect(ids(replaceLocalMessage(fromRealtime, "local-1", saved))).toEqual(["saved-1"]);
+  });
+});
+
+describe("replaceWithPage: a chat's newest page takes the place of what was loaded", () => {
+  const at = (id: string, minute: number) => ({
+    id,
+    sender: "other" as const,
+    text: id,
+    time: "8:00 AM",
+    createdAt: `2026-12-20T08:${String(minute).padStart(2, "0")}:00.000Z`,
+  });
+  const ids = (messages: { id: string }[]) => messages.map(({ id }) => id);
+
+  it("keeps a message that came in while the page was loading", () => {
+    expect(ids(replaceWithPage([at("a", 1), at("new", 9)], [at("a", 1), at("b", 2)], new Set(["a"])))).toEqual(["a", "b", "new"]);
+    expect(ids(replaceWithPage([at("new", 9)], [], new Set()))).toEqual(["new"]);
+  });
+
+  it("drops what was there before and isn't on the server's page", () => {
+    expect(ids(replaceWithPage([at("gone", 9)], [at("a", 1)], new Set(["gone"])))).toEqual(["a"]);
+  });
+
+  it("drops an older page that doesn't connect to it", () => {
+    expect(ids(replaceWithPage([at("old", 1)], [at("a", 5)], new Set()))).toEqual(["a"]);
+  });
+
+  it("keeps my messages that are still sending or not sent", () => {
+    expect(ids(replaceWithPage([at("local-1", 3)], [at("a", 5)], new Set(["local-1"])))).toEqual(["a", "local-1"]);
   });
 });

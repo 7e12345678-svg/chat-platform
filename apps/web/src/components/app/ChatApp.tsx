@@ -96,11 +96,12 @@ import {
 import {
   addNewestPage,
   describeMessageForPreview,
-  isPendingMessage,
   isSharedPostText,
   LOCAL_MESSAGE_PREFIX,
   mapRealtimeMessage,
   needsHydration,
+  replaceLocalMessage,
+  replaceWithPage,
   upsertMessage,
 } from "@/lib/chat/messages";
 import type { PollInput } from "@/lib/chat/rich";
@@ -617,6 +618,7 @@ export default function ChatApp() {
 
   // Latest values for realtime callbacks registered once.
   const conversationsRef = useRef<Conversation[]>([]);
+  const selectedConversationIdRef = useRef<ConversationId>("");
   const selectConversationRef = useRef<(id: ConversationId) => void>(
     () => undefined,
   );
@@ -658,172 +660,118 @@ export default function ChatApp() {
     setIsTyping,
   ] = useState(false);
 
-      /* ==========================================================
-   * REALTIME MESSAGES
+  /* ==========================================================
+   * REALTIME MESSAGES OF THE OPEN CHAT
    *
-   * Subscribe to new messages for the selected conversation.
-   *
-   * IMPORTANT:
-   * - Prevent async setup from creating a channel after cleanup.
-   * - Always cleanup the exact channel created by this effect.
+   * New ones come from the inbox (further below), which is always
+   * connected; changes (status, edits, deletes) from the chat's own
+   * channel. Both end up here.
    * ========================================================== */
 
-  useEffect(() => {
-  if (!selectedConversationId) {
-    return;
-  }
+  const receiveInOpenChatRef = useRef(
+    async (rawMessage: Parameters<typeof mapRealtimeMessage>[0], userId: string) => {
+      const conversationId = rawMessage.conversation_id;
+      let message = mapRealtimeMessage(rawMessage, userId);
 
-  let cancelled = false;
-  let cleanupRealtime: (() => void) | null = null;
-
-  const setupRealtimeMessages = async () => {
-    const userId = await getCurrentUserId();
-
-    // The effect was already cleaned up.
-    if (!userId || cancelled) {
-      return;
-    }
-
-    const conversationId = selectedConversationId;
-
-    const channel = subscribeToMessages(
-      conversationId,
-    async  (realtimeMessage) => {
-        // Ignore events after cleanup.
-        if (cancelled) {
-          return;
-        }
-
-        const rawMessage = realtimeMessage as {
-          id: string;
-          conversation_id: string;
-          sender_id: string;
-          content: string | null;
-          image_url: string | null;
-          status: | "sent" | "delivered" | "read";
-          created_at: string;
-        };
-
-        let message = mapRealtimeMessage(
-          rawMessage,
-          userId,
-        );
-
-        // Someone changed this chat's theme: show it right away.
-        if (message.event) {
-          refreshThemeRef.current(conversationId);
-        }
-
-// Attachments need signed URLs and replies need a preview:
-// read this message back from the API.
-if (needsHydration(rawMessage)) {
-  await attempt(async () => {
-    const response = await fetch(
-      `/api/conversations/${conversationId}/messages?ids=${encodeURIComponent(rawMessage.id)}`,
-    );
-
-    if (response.ok) {
-      const result = await response.json();
-
-      const savedMessage = (
-        result.data as Message[]
-      ).find(
-        (item) => item.id === rawMessage.id,
-      );
-
-      if (savedMessage) {
-        message = savedMessage;
+      // Someone changed this chat's theme: show it right away.
+      if (message.event) {
+        refreshThemeRef.current(conversationId);
       }
-    }
-  }, (error: unknown) => {
-    console.error(
-      "Failed to hydrate realtime image message:",
-      error,
-    );
-  });
-}
 
-        const undeliveredMessageIds =
-  getUndeliveredIncomingMessageIds([
-    message,
-  ]);
+      // Attachments need signed URLs and replies need a preview:
+      // read this message back from the API.
+      if (needsHydration(rawMessage)) {
+        await attempt(async () => {
+          const response = await fetch(
+            `/api/conversations/${conversationId}/messages?ids=${encodeURIComponent(rawMessage.id)}`,
+          );
 
-// Open chat, but the tab is in the background or the feed covers
-// it: count it as unread and notify. It is marked read when the
-// chat is shown again.
-if (undeliveredMessageIds.length > 0 && (document.hidden || !isChatOnScreenRef.current)) {
-  setUnreadCounts((currentCounts) => ({
-    ...currentCounts,
-    [conversationId]: (currentCounts[conversationId] ?? 0) + 1,
-  }));
+          if (response.ok) {
+            const result = await response.json();
+            const savedMessage = (result.data as Message[]).find((item) => item.id === rawMessage.id);
 
-  const mentionedMe = Boolean(message.mentions?.includes(userId));
+            if (savedMessage) {
+              message = savedMessage;
+            }
+          }
+        }, (error: unknown) => {
+          console.error("Failed to hydrate realtime image message:", error);
+        });
+      }
 
-  if (mentionedMe) {
-    addMention(conversationId);
-  }
+      const undeliveredMessageIds = getUndeliveredIncomingMessageIds([message]);
+      // I may have gone to another chat while it was read back.
+      const isOpen = selectedConversationIdRef.current === conversationId;
 
-  notifyIncomingRef.current(conversationId, message, mentionedMe);
+      // Not seen: the tab is in the background, or the feed covers the
+      // chat. Count it as unread and notify. It is marked read when
+      // the chat is shown again.
+      if (undeliveredMessageIds.length > 0 && (document.hidden || !isChatOnScreenRef.current || !isOpen)) {
+        setUnreadCounts((currentCounts) => ({
+          ...currentCounts,
+          [conversationId]: (currentCounts[conversationId] ?? 0) + 1,
+        }));
 
-  // (On screen, it is marked as read right away instead.)
-  void markMessagesAsDelivered(
-    conversationId,
-    undeliveredMessageIds,
-  ).catch((error) => {
-    console.error(
-      "Failed to mark message as delivered:",
-      error,
-    );
-  });
-}
+        const mentionedMe = Boolean(message.mentions?.includes(userId));
 
-        /**
-         * Add/update message in UI.
-         */
-        setMessagesByConversation(
-          (currentMessages) => ({
-            ...currentMessages,
-            [conversationId]: upsertMessage(
-              currentMessages[conversationId] ?? [],
-              message,
-            ),
-          }),
-        );
-
-        // What they were typing is here. (In a group, somebody
-        // else may still be typing.)
-        if (
-          message.sender === "other" &&
-          conversationsRef.current.find((conversation) => conversation.id === conversationId)?.kind === "direct"
-        ) {
-          setIsTyping(false);
+        if (mentionedMe) {
+          addMention(conversationId);
         }
-      },
-    );
 
-    /**
-     * If cleanup happened while the async
-     * setup was running, immediately unsubscribe.
-     */
-    if (cancelled) {
-      channel.unsubscribe();
+        notifyIncomingRef.current(conversationId, message, mentionedMe);
+
+        // (On screen, it is marked as read right away instead.)
+        void markMessagesAsDelivered(conversationId, undeliveredMessageIds).catch((error) => {
+          console.error("Failed to mark message as delivered:", error);
+        });
+      }
+
+      setMessagesByConversation((currentMessages) => ({
+        ...currentMessages,
+        [conversationId]: upsertMessage(currentMessages[conversationId] ?? [], message),
+      }));
+
+      // What they were typing is here. (In a group, somebody
+      // else may still be typing.)
+      if (
+        isOpen &&
+        message.sender === "other" &&
+        conversationsRef.current.find((conversation) => conversation.id === conversationId)?.kind === "direct"
+      ) {
+        setIsTyping(false);
+      }
+    },
+  );
+
+  useEffect(() => {
+    if (!selectedConversationId) {
       return;
     }
 
-    cleanupRealtime = () => {
-      channel.unsubscribe();
+    let cancelled = false;
+    let channel: ReturnType<typeof subscribeToMessages> | null = null;
+
+    void getCurrentUserId().then((userId) => {
+      // The effect was already cleaned up.
+      if (!userId || cancelled) {
+        return;
+      }
+
+      channel = subscribeToMessages(selectedConversationId, (realtimeMessage) => {
+        if (!cancelled) {
+          void receiveInOpenChatRef.current(
+            realtimeMessage as unknown as Parameters<typeof mapRealtimeMessage>[0],
+            userId,
+          );
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      channel?.unsubscribe();
     };
-  };
-
-  void setupRealtimeMessages();
-
-  return () => {
-    cancelled = true;
-
-    cleanupRealtime?.();
-    cleanupRealtime = null;
-  };
-}, [selectedConversationId]);
+  }, [selectedConversationId]);
 
   /* ==========================================================
    * CONVERSATIONS STATE
@@ -981,8 +929,8 @@ const currentUserIdRef = useRef<string | null>(null);
   /* ==========================================================
    * INBOX (all conversations)
    *
-   * The selected conversation has its own realtime channel.
-   * This one catches messages everywhere else:
+   * Every new message. One for the open chat goes to REALTIME
+   * MESSAGES OF THE OPEN CHAT; everywhere else:
    * - a brand-new direct chat someone started with me
    *   → reload the conversation list so it appears
    * - a message in another chat → update its preview, unread
@@ -993,7 +941,6 @@ const currentUserIdRef = useRef<string | null>(null);
   // Kept current further below, see CATCH UP.
   const catchUpRef = useRef<() => void>(() => undefined);
 
-  const selectedConversationIdRef = useRef<ConversationId>("");
   const knownConversationIdsRef = useRef<Set<ConversationId>>(
     new Set(),
   );
@@ -1029,8 +976,8 @@ const currentUserIdRef = useRef<string | null>(null);
         >[0];
         const conversationId = rawMessage.conversation_id;
 
-        // Handled by the selected conversation's own channel.
         if (conversationId === selectedConversationIdRef.current) {
+          void receiveInOpenChatRef.current(rawMessage, userId);
           return;
         }
 
@@ -1137,6 +1084,10 @@ const currentUserIdRef = useRef<string | null>(null);
   conversationId: ConversationId,
   { keepOlder }: { keepOlder?: boolean } = {},
 ): Promise<Message[] | null> => {
+  const knownBefore = new Set(
+    messagesByConversationRef.current[conversationId]?.map((message) => message.id),
+  );
+
   return attempt(async () => {
     const response = await fetch(
       `/api/conversations/${conversationId}/messages`,
@@ -1167,10 +1118,7 @@ const currentUserIdRef = useRef<string | null>(null);
         ...currentMessages,
         [conversationId]:
           addTo(currentMessages[conversationId]) ??
-          // Keep my messages that are still sending / not sent.
-          (currentMessages[conversationId] ?? [])
-            .filter(isPendingMessage)
-            .reduce(upsertMessage, apiMessages),
+          replaceWithPage(currentMessages[conversationId] ?? [], apiMessages, knownBefore),
       }),
     );
 
@@ -2897,8 +2845,9 @@ const handleSendMessage = async (
 
     setMessagesByConversation((currentMessages) => ({
       ...currentMessages,
-      [conversationId]: upsertMessage(
-        (currentMessages[conversationId] ?? []).filter((message) => message.id !== localId),
+      [conversationId]: replaceLocalMessage(
+        currentMessages[conversationId] ?? [],
+        localId,
         newMessage,
       ),
     }));
