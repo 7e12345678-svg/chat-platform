@@ -122,6 +122,48 @@ export function isPendingMessage(message: Pick<Message, "id">): boolean {
   return message.id.startsWith(LOCAL_MESSAGE_PREFIX);
 }
 
+const sentAt = (message: Pick<Message, "createdAt">) =>
+  Date.parse(message.createdAt ?? "");
+
+/**
+ * Add a message where it belongs by the server's time: one that
+ * took longer to arrive (a photo) goes before those sent after it.
+ * Sending copies have this device's time, which may be wrong, so
+ * they are not compared. `at`: where its sending copy was.
+ */
+function insertInOrder(
+  messages: Message[],
+  message: Message,
+  at = messages.length,
+): Message[] {
+  let index = at;
+
+  if (!isPendingMessage(message)) {
+    const newer = messages.findIndex(
+      (item) => !isPendingMessage(item) && sentAt(item) > sentAt(message),
+    );
+    const lastSaved = messages.findLastIndex((item) => !isPendingMessage(item));
+
+    index = newer !== -1 ? newer : Math.max(at, lastSaved + 1);
+  }
+
+  return [...messages.slice(0, index), message, ...messages.slice(index)];
+}
+
+/** The server saved my message: it takes the place of its sending copy. */
+export function replaceLocalMessage(
+  messages: Message[],
+  localId: string,
+  saved: Message,
+): Message[] {
+  const index = messages.findIndex((item) => item.id === localId);
+  const others = messages.filter((item) => item.id !== localId);
+
+  return index === -1 || others.some((item) => item.id === saved.id)
+    ? upsertMessage(others, saved)
+    : insertInOrder(others, saved, index);
+}
+
 export function upsertMessage(
   messages: Message[],
   message: Message,
@@ -143,11 +185,11 @@ export function upsertMessage(
       );
 
       if (pendingIndex !== -1) {
-        return messages.map((item, index) => (index === pendingIndex ? message : item));
+        return replaceLocalMessage(messages, messages[pendingIndex].id, message);
       }
     }
 
-    return [...messages, message];
+    return insertInOrder(messages, message);
   }
 
   // Merge instead of replace: realtime rows carry no signed
@@ -190,7 +232,6 @@ export function addNewestPage(
   }
 
   const ids = new Set(page.map((message) => message.id));
-  const sentAt = (message: Message) => Date.parse(message.createdAt ?? "");
   const newest = sentAt(page[page.length - 1]);
 
   return [
@@ -205,6 +246,29 @@ export function addNewestPage(
           (isPendingMessage(message) || sentAt(message) > newest),
       ),
   ];
+}
+
+/**
+ * The newest page instead of what was loaded. Kept: my messages that
+ * are still sending / not sent, and what Realtime brought while the
+ * page was loading (the server may have looked just before).
+ * `knownBefore`: ids that were loaded when the page was asked for.
+ */
+export function replaceWithPage(
+  loaded: Message[],
+  page: Message[],
+  knownBefore: ReadonlySet<string>,
+): Message[] {
+  const ids = new Set(page.map((message) => message.id));
+  const newest = page.length > 0 ? sentAt(page[page.length - 1]) : -Infinity;
+
+  return loaded
+    .filter(
+      (message) =>
+        isPendingMessage(message) ||
+        (!ids.has(message.id) && !knownBefore.has(message.id) && sentAt(message) >= newest),
+    )
+    .reduce(upsertMessage, page);
 }
 
 export function mapRealtimeMessage(

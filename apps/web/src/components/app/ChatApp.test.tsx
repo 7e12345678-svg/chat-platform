@@ -8,7 +8,10 @@ const SOK = "33333333-3333-4333-8333-333333333333";
 
 type Row = Record<string, unknown>;
 
-/** Realtime events the tests send by hand. */
+/**
+ * Realtime events the tests send by hand. New messages come through
+ * the inbox; `open` (the chat on screen) only gets changes.
+ */
 const realtime = vi.hoisted(() => ({
   inbox: null as null | ((row: Row) => void),
   reconnected: null as null | (() => void),
@@ -192,11 +195,7 @@ describe("ChatApp on a phone", () => {
     };
     requests.length = 0;
 
-    // Whatever channel is listening gets the message, like Supabase does.
-    act(() => {
-      realtime.open.get("c2")?.(row);
-      realtime.inbox?.(row);
-    });
+    act(() => realtime.inbox?.(row));
 
     const listRow = await screen.findByRole("button", { name: /Are you there\?/ });
     await waitFor(() => expect(listRow.textContent).toContain("1"));
@@ -204,6 +203,72 @@ describe("ChatApp on a phone", () => {
     expect(requests).not.toContain("POST /api/conversations/c2/read");
     // It reached this phone, but wasn't read.
     expect(JSON.parse(String(bodies.get("PATCH /api/conversations/c2/messages")))).toEqual({ messageIds: [row.id], status: "delivered" });
+  });
+});
+
+describe("ChatApp: messages that come in while a chat opens", () => {
+  const row = (id: string, second: number, more: object = {}) => ({
+    id,
+    conversation_id: "c1",
+    sender_id: DARA,
+    content: `Message ${id}`,
+    image_url: null,
+    status: "sent",
+    created_at: `2026-12-20T08:01:0${second}.000Z`,
+    ...more,
+  });
+  const inChat = () => document.querySelector<HTMLElement>("[data-message-list]")!;
+
+  beforeEach(() => setScreen("phone"));
+
+  it("keeps one that arrives while the messages are loading", async () => {
+    let answer!: (response: Response) => void;
+    replies["GET /api/conversations/c1/messages"] = () => new Promise<Response>((resolve) => (answer = resolve));
+
+    render(<ChatApp />);
+    await userEvent.click(await chatRow("Dara"));
+    await waitFor(() => expect(requests).toContain("GET /api/conversations/c1/messages"));
+    act(() => realtime.inbox?.(row("new", 5)));
+
+    // The server looked just before the message was saved.
+    await act(async () => answer(json([{ id: "m1", sender: "other", senderId: DARA, text: "Message m1", createdAt: "2026-12-20T08:00:00.000Z", status: "read" }], { hasMore: false, pinned: [] })));
+
+    expect(await within(inChat()).findByText("Message m1")).toBeTruthy();
+    expect(within(inChat()).getByText("Message new")).toBeTruthy();
+  });
+
+  it("shows a photo before the text that was sent after it", async () => {
+    let answer!: (response: Response) => void;
+    replies["GET /api/conversations/c1/messages?ids=photo"] = () => new Promise<Response>((resolve) => (answer = resolve));
+
+    render(<ChatApp />);
+    await userEvent.click(await chatRow("Dara"));
+    await screen.findByText("No messages yet");
+    act(() => {
+      realtime.inbox?.(row("photo", 1, { reply_to_id: "x" }));
+      realtime.inbox?.(row("text", 2));
+    });
+    await within(inChat()).findByText("Message text");
+    await act(async () => answer(json([{ id: "photo", sender: "other", senderId: DARA, text: "Message photo", createdAt: "2026-12-20T08:01:01.000Z", status: "sent" }])));
+
+    await within(inChat()).findByText("Message photo");
+    const text = inChat().textContent!;
+    expect(text.indexOf("Message photo")).toBeLessThan(text.indexOf("Message text"));
+  });
+
+  it("counts one as unread when I left the chat before it was ready to show", async () => {
+    let answer!: (response: Response) => void;
+    replies["GET /api/conversations/c2/messages?ids=reply"] = () => new Promise<Response>((resolve) => (answer = resolve));
+
+    render(<ChatApp />);
+    await userEvent.click(await chatRow("Sok"));
+    await screen.findByText("No messages yet");
+    act(() => realtime.inbox?.(row("reply", 1, { conversation_id: "c2", sender_id: SOK, reply_to_id: "x" })));
+    await userEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
+    await act(async () => answer(json([{ id: "reply", sender: "other", senderId: SOK, text: "Message reply", createdAt: "2026-12-20T08:01:01.000Z", status: "sent" }])));
+
+    const listRow = await screen.findByRole("button", { name: /Message reply/ });
+    await waitFor(() => expect(listRow.textContent).toContain("1"));
   });
 });
 
@@ -281,7 +346,7 @@ describe("ChatApp marking messages as read", () => {
   const fromDara = (id: string, status: string) => ({ id, sender: "other", senderId: DARA, text: `Message ${id}`, createdAt: "2026-12-20T08:00:00.000Z", status });
   const receive = (id: string) =>
     act(() => {
-      realtime.open.get("c1")?.({
+      realtime.inbox?.({
         id,
         conversation_id: "c1",
         sender_id: DARA,
@@ -621,7 +686,7 @@ describe("ChatApp and the AI to chat with", () => {
       await aiTypes();
 
       act(() => {
-        realtime.open.get("ai")!({
+        realtime.inbox!({
           id: "a2",
           conversation_id: "ai",
           sender_id: COMPANION_ID,
@@ -691,7 +756,7 @@ describe("ChatApp: chat themes", () => {
     await waitFor(() => expect(realtime.open.has("c1")).toBe(true));
 
     act(() => {
-      realtime.open.get("c1")?.(themeLine("c1", "berry"));
+      realtime.inbox?.(themeLine("c1", "berry"));
     });
 
     await waitFor(() =>

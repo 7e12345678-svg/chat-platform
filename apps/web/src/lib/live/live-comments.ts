@@ -44,11 +44,9 @@ export function subscribeToLiveComments(
     },
   );
 
-  void authorizeAndSubscribe(supabase, channel, (status, error) => {
+  return authorizeAndSubscribe(supabase, channel, (status, error) => {
     if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "NO_SESSION") {
       console.warn("[live] comments channel:", status, error ?? "");
     }
   });
-
-  return { unsubscribe: () => void channel.unsubscribe() };
 }

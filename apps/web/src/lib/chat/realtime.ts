@@ -24,10 +24,12 @@ type RealtimeMessage = Record<string, unknown>;
 
 /**
  * ============================================================
- * SUBSCRIBE TO MESSAGES
+ * SUBSCRIBE TO MESSAGE CHANGES
  *
- * Subscribe to INSERT + UPDATE events
- * for one conversation.
+ * UPDATE events of one conversation: status, edits, deletes,
+ * pins. New messages come through the inbox (subscribeToInbox),
+ * which is connected all the time: nothing gets lost while this
+ * channel is still opening.
  * ============================================================
  */
 export function subscribeToMessages(
@@ -42,27 +44,6 @@ export function subscribeToMessages(
 
   const channel = supabase
     .channel(channelName)
-
-    /* ======================================================
-     * INSERT
-     * ====================================================== */
-    .on(
-      "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "messages",
-        filter:
-          `conversation_id=eq.${conversationId}`,
-      },
-      (
-        payload: RealtimePostgresChangesPayload<MessageRow>,
-      ) => {
-        onMessage(
-          payload.new as RealtimeMessage,
-        );
-      },
-    )
 
     /* ======================================================
      * UPDATE
@@ -85,47 +66,11 @@ export function subscribeToMessages(
       },
     );
 
-  /* ========================================================
-   * AUTHENTICATE REALTIME BEFORE SUBSCRIBE
-   * ======================================================== */
-
-  const connectRealtime = async () => {
-    const {
-      data: { session },
-      error,
-    } = await supabase.auth.getSession();
-
-    if (error) {
-      console.error(
-        "[Realtime AUTH] getSession failed:",
-        error,
-      );
-
-      return;
+  return authorizeAndSubscribe(supabase, channel, (status) => {
+    if (status === "NO_SESSION") {
+      console.error("[Realtime MESSAGES] No session");
     }
-
-    if (!session?.access_token) {
-      console.error(
-        "[Realtime AUTH] No access token",
-      );
-
-      return;
-    }
-
-    /*
-     * Force the current logged-in user's JWT
-     * into Realtime before subscribing.
-     */
-    await supabase.realtime.setAuth(
-      session.access_token,
-    );
-
-    channel.subscribe();
-  };
-
-  void connectRealtime();
-
-  return channel;
+  });
 }
 
 /**
@@ -196,43 +141,11 @@ export function subscribeToReactions(
       },
     );
 
-  /* ========================================================
-   * AUTHENTICATE REALTIME BEFORE SUBSCRIBE
-   * ======================================================== */
-
-  const connectRealtime = async () => {
-    const {
-      data: { session },
-      error,
-    } = await supabase.auth.getSession();
-
-    if (error) {
-      console.error(
-        "[Realtime REACTION AUTH] getSession failed:",
-        error,
-      );
-
-      return;
+  return authorizeAndSubscribe(supabase, channel, (status) => {
+    if (status === "NO_SESSION") {
+      console.error("[Realtime REACTIONS] No session");
     }
-
-    if (!session?.access_token) {
-      console.error(
-        "[Realtime REACTION AUTH] No access token",
-      );
-
-      return;
-    }
-
-    await supabase.realtime.setAuth(
-      session.access_token,
-    );
-
-    channel.subscribe();
-  };
-
-  void connectRealtime();
-
-  return channel;
+  });
 }
 /**
  * ============================================================
@@ -273,43 +186,20 @@ export function subscribeToInbox(
       },
     );
 
-  const connectRealtime = async () => {
-    const {
-      data: { session },
-      error,
-    } = await supabase.auth.getSession();
+  // Connected before, or tried to: messages may have come in since.
+  let missedSome = false;
 
-    if (error || !session?.access_token) {
-      console.error(
-        "[Realtime INBOX AUTH] No session",
-        error,
-      );
-
-      return;
+  return authorizeAndSubscribe(supabase, channel, (status) => {
+    if (status === "NO_SESSION") {
+      console.error("[Realtime INBOX] No session");
     }
 
-    await supabase.realtime.setAuth(
-      session.access_token,
-    );
+    if (status === "SUBSCRIBED" && missedSome) {
+      onReconnect?.();
+    }
 
-    let wasConnected = false;
-
-    channel.subscribe((status: string) => {
-      if (status !== "SUBSCRIBED") {
-        return;
-      }
-
-      if (wasConnected) {
-        onReconnect?.();
-      }
-
-      wasConnected = true;
-    });
-  };
-
-  void connectRealtime();
-
-  return channel;
+    missedSome = true;
+  });
 }
 
 interface MembershipRow {
@@ -350,25 +240,7 @@ export function subscribeToMembershipChanges(
       },
     );
 
-  const connectRealtime = async () => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (!session?.access_token) {
-      return;
-    }
-
-    await supabase.realtime.setAuth(
-      session.access_token,
-    );
-
-    channel.subscribe();
-  };
-
-  void connectRealtime();
-
-  return channel;
+  return authorizeAndSubscribe(supabase, channel);
 }
 
 /* ============================================================
@@ -419,9 +291,7 @@ export function subscribeToFriendRequests(
       },
     );
 
-  void authorizeAndSubscribe(supabase, channel);
-
-  return channel;
+  return authorizeAndSubscribe(supabase, channel);
 }
 
 /* ============================================================
@@ -442,6 +312,8 @@ export interface CallSignalRow {
 export function subscribeToCallSignals(
   userId: string,
   onSignal: (signal: CallSignalRow) => void,
+  /** Listening (again): calls may have begun before. */
+  onReady?: () => void,
 ) {
   const supabase = createSupabaseBrowserClient();
 
@@ -462,33 +334,64 @@ export function subscribeToCallSignals(
 
   // Calls depend on these signals: make a broken channel visible.
   // (CLOSED is also what unsubscribing on purpose reports.)
-  void authorizeAndSubscribe(supabase, channel, (status, error) => {
+  return authorizeAndSubscribe(supabase, channel, (status, error) => {
+    if (status === "SUBSCRIBED") {
+      onReady?.();
+    }
+
     if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "NO_SESSION") {
       console.warn("[call] signalling channel:", status, error ?? "");
     }
   });
-
-  return channel;
 }
 
-/** Gives Realtime the signed-in session (for RLS), then subscribes. */
-export async function authorizeAndSubscribe(
+export interface RealtimeSubscription {
+  unsubscribe(): void;
+}
+
+/**
+ * Gives Realtime the signed-in session (for RLS), then subscribes.
+ *
+ * Signing in takes a moment. Whoever leaves before it is done
+ * (a quick switch to another chat) must not get the channel
+ * opened afterwards: nobody would close it on the server again.
+ */
+export function authorizeAndSubscribe(
   supabase: ReturnType<typeof createSupabaseBrowserClient>,
   channel: ReturnType<ReturnType<typeof createSupabaseBrowserClient>["channel"]>,
   onStatus?: (status: string, error?: Error) => void,
-) {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
+): RealtimeSubscription {
+  let left = false;
 
-  if (!session?.access_token) {
-    onStatus?.("NO_SESSION");
-    return;
-  }
+  const connect = async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
 
-  await supabase.realtime.setAuth(session.access_token);
+    if (left) {
+      return;
+    }
 
-  channel.subscribe(onStatus);
+    if (!session?.access_token) {
+      onStatus?.("NO_SESSION");
+      return;
+    }
+
+    await supabase.realtime.setAuth(session.access_token);
+
+    if (!left) {
+      channel.subscribe(onStatus);
+    }
+  };
+
+  void connect();
+
+  return {
+    unsubscribe: () => {
+      left = true;
+      void channel.unsubscribe();
+    },
+  };
 }
 
 /* ============================================================
@@ -526,7 +429,5 @@ export function subscribeToMemberReads(
       },
     );
 
-  void authorizeAndSubscribe(supabase, channel);
-
-  return channel;
+  return authorizeAndSubscribe(supabase, channel);
 }

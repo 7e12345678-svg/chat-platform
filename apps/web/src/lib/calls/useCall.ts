@@ -18,6 +18,7 @@ import {
   type GroupCallSnapshot,
 } from "./group-call-controller";
 import { loadIceServers } from "./ice-config";
+import { createSignalInbox, loadRingingSignals } from "./signal-inbox";
 
 const SIGNAL_URL = "/api/calls/signal";
 
@@ -143,7 +144,7 @@ export function useCall(
     controllerRef.current = controller;
     groupRef.current = group;
 
-    const channel = subscribeToCallSignals(userId, (signal) => {
+    const inbox = createSignalInbox(userId, (signal) => {
       const isGroup = Boolean((signal.payload as { group?: unknown } | null)?.group);
 
       if (isGroup) {
@@ -152,6 +153,17 @@ export function useCall(
         void controller.handleSignal(signal);
       }
     });
+
+    // Opened from a notification, or back after the phone was locked:
+    // somebody may be calling already.
+    const catchUp = () => {
+      if (!document.hidden) {
+        void loadRingingSignals().then(inbox.replay);
+      }
+    };
+
+    const channel = subscribeToCallSignals(userId, inbox.receive, catchUp);
+    document.addEventListener("visibilitychange", catchUp);
 
     // Closing the tab mid-call: tell the others.
     const handlePageHide = () => {
@@ -163,7 +175,8 @@ export function useCall(
 
     return () => {
       window.removeEventListener("pagehide", handlePageHide);
-      void channel.unsubscribe();
+      document.removeEventListener("visibilitychange", catchUp);
+      channel.unsubscribe();
       controller.dispose();
       group.dispose();
       controllerRef.current = null;
