@@ -47,6 +47,21 @@ export const RATE_LIMITS = {
   chatTheme: { limit: 20, windowMs: 60 * 60_000 },
   /** Opening the chat with the AI. */
   companionStart: { limit: 5, windowMs: 24 * 60 * 60_000 },
+  /** Translating a message: each one is a Claude request. */
+  translate: { limit: 60, windowMs: 60 * 60_000 },
+  /** A group owner making a new invite link. */
+  inviteLink: { limit: 20, windowMs: 60 * 60_000 },
+  /** Opening or using invite links: guarded against guessing codes. */
+  inviteJoin: { limit: 30, windowMs: 60 * 60_000 },
+  /** Scheduling a message for later, or sending or cancelling one. */
+  scheduleMessage: { limit: 60, windowMs: 60 * 60_000 },
+  /** Going live (each one opens a Cloudflare session). */
+  liveStart: { limit: 10, windowMs: 60 * 60_000 },
+  /** Comments and hearts during a live. */
+  liveComment: { limit: 20, windowMs: 60_000 },
+  liveHeart: { limit: 60, windowMs: 60_000 },
+  /** Signed upload links for a live's recording parts. */
+  livePart: { limit: 600, windowMs: 60 * 60_000 },
 } satisfies Record<string, RateLimitRule>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

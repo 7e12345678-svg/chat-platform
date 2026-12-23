@@ -405,3 +405,77 @@ describe("MessageComposer picker buttons", () => {
     expect(screen.queryByRole("button", { name: "Add emoji" })).toBeNull();
   });
 });
+
+describe("MessageComposer: schedule a message for later", () => {
+  afterEach(cleanup);
+
+  const type = (value: string) => fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value } });
+
+  it("offers it for written text only, and only where the chat allows it", () => {
+    const { unmount } = render(<MessageComposer onSendMessage={vi.fn()} onScheduleMessage={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Schedule message" })).toBeNull();
+    type("See you tomorrow");
+    expect(screen.getByRole("button", { name: "Schedule message" })).toBeTruthy();
+    type("   ");
+    expect(screen.queryByRole("button", { name: "Schedule message" })).toBeNull();
+    unmount();
+
+    render(<MessageComposer onSendMessage={vi.fn()} />);
+    type("See you tomorrow");
+    expect(screen.queryByRole("button", { name: "Schedule message" })).toBeNull();
+  });
+
+  it("schedules the text at the chosen time and empties the box", async () => {
+    const onSendMessage = vi.fn();
+    const onScheduleMessage = vi.fn<(text: string, at: Date) => Promise<string | null>>(async () => null);
+    render(<MessageComposer onSendMessage={onSendMessage} onScheduleMessage={onScheduleMessage} />);
+
+    type("  Happy birthday!  ");
+    fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
+    await screen.findByRole("dialog", { name: "Schedule message" });
+    fireEvent.click(screen.getByRole("button", { name: "Tomorrow at 9 AM" }));
+    fireEvent.click(screen.getByRole("button", { name: "Schedule" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const [text, at] = onScheduleMessage.mock.calls[0];
+    expect(text).toBe("Happy birthday!");
+    expect([at.getHours(), at.getMinutes()]).toEqual([9, 0]);
+    expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("");
+    expect(onSendMessage).not.toHaveBeenCalled();
+  });
+
+  it("on a phone, makes room to see the text: poll and location step aside while typing", () => {
+    render(
+      <MessageComposer
+        onSendMessage={vi.fn()}
+        onScheduleMessage={vi.fn()}
+        onCreatePoll={vi.fn()}
+        onSendLocation={vi.fn()}
+      />,
+    );
+    const poll = screen.getByRole("button", { name: "Create poll" });
+    const location = screen.getByRole("button", { name: "Send location" });
+
+    expect(poll.className).not.toContain("max-sm:hidden");
+    type("See you at 9");
+    expect(poll.className).toContain("max-sm:hidden");
+    expect(location.className).toContain("max-sm:hidden");
+    type("");
+    expect(location.className).not.toContain("max-sm:hidden");
+  });
+
+  it("keeps the text when it can't be scheduled", async () => {
+    render(
+      <MessageComposer onSendMessage={vi.fn()} onScheduleMessage={vi.fn(async () => "You can't message this person.")} />,
+    );
+
+    type("Hello?");
+    fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
+    await screen.findByRole("dialog", { name: "Schedule message" });
+    fireEvent.click(screen.getByRole("button", { name: "Schedule" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("You can't message this person.");
+    expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("Hello?");
+  });
+});

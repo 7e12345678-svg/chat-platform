@@ -344,6 +344,29 @@ describe("FeedView", () => {
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/friends/requests")).toBe(true);
   });
 
+  it("a profile has a Live videos tab with the saved lives", async () => {
+    const recording = {
+      id: "l1",
+      title: "Morning walk",
+      startedAt: new Date().toISOString(),
+      durationMs: 60_000,
+      expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString(),
+      mime: "video/mp4",
+    };
+    const fetchMock = mockApi({
+      "/api/users/dara/profile": () => profileOf(),
+      "/api/users/dara/lives": () => [recording],
+      "/api/posts?": () => ({ posts: [], nextCursor: null }),
+    });
+
+    render(<FeedView me={me} initialRoute={{ kind: "profile", id: "dara" }} onReport={vi.fn()} onToast={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: /Live videos/ }));
+
+    expect(await screen.findByText("Morning walk")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/users/dara/lives")).toBe(true);
+  });
+
   it("a suggested person opens their profile", async () => {
     const onRouteChange = vi.fn();
     mockApi({

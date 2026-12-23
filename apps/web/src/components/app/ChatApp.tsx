@@ -26,6 +26,8 @@ import {
   FriendsDialog,
   GroupCallOverlay,
   ImageViewer,
+  LiveHostScreen,
+  LiveViewerScreen,
   MessageListDialog,
   NewConversationDialog,
   NotificationsDialog,
@@ -47,12 +49,16 @@ import {
 import { isCompanion } from "@/lib/companion/shared";
 import type { ChatTheme } from "@/lib/chat/chat-themes";
 import { ThemeSheet, type ThemeChoice } from "@/components/chat/ThemeSheet";
+import { InviteLinkDialog } from "@/components/chat/InviteLinkDialog";
+import { JoinGroupDialog } from "@/components/chat/JoinGroupDialog";
+import { takeInviteCode } from "@/lib/chat/invite-pending";
 import { getLocale, t, tn } from "@/lib/i18n";
 import { watchSystemTheme } from "@/lib/theme";
 import type { CreateStoryDialogProps } from "@/components/stories/CreateStoryDialog";
 import { StoriesBar } from "@/components/stories/StoriesBar";
 import type { StoryViewerEntry } from "@/components/stories/StoryViewer";
 import type { StoryFeed, StoryGroup } from "@/lib/stories";
+import { LIVE_PARAM, type LiveFeed } from "@/lib/live/shared";
 import type {
   FriendAction,
   UserStatus,
@@ -333,6 +339,38 @@ const takeRequestedFeedRoute = (): FeedRoute | null => {
   return requestedFeedRoute;
 };
 
+/**
+ * The ?live=<id> of a "{name} is live" notification, read once and
+ * then removed from the address bar.
+ */
+const takeRequestedLiveId = (): string | null => {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  const url = new URL(window.location.href);
+  const id = url.searchParams.get(LIVE_PARAM);
+
+  if (id === null) {
+    return null;
+  }
+
+  url.searchParams.delete(LIVE_PARAM);
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  return isUuid(id) ? id : null;
+};
+
+let requestedInviteCode: string | null | undefined;
+
+/** A group invite link (/?join=, or remembered at login), read once per page load. */
+const takeRequestedInviteCode = (): string | null => {
+  if (requestedInviteCode === undefined) {
+    requestedInviteCode = typeof window === "undefined" ? null : takeInviteCode();
+  }
+
+  return requestedInviteCode;
+};
+
 /** Preview text for a notification. */
 const describeForNotification = (message: Message): string =>
   describeMessageForPreview(message) ||
@@ -428,6 +466,15 @@ export default function ChatApp() {
 
   /** The chat whose theme picker is open. */
   const [themeSheetFor, setThemeSheetFor] = useState<ConversationId | null>(null);
+
+  /** The group whose invite link (and QR code) is open. */
+  const [inviteDialogFor, setInviteDialogFor] = useState<ConversationId | null>(null);
+
+  /** An invite link to answer: join the group or not. */
+  const [joinCode, setJoinCode] = useState<string | null>(takeRequestedInviteCode);
+
+  /** The live being watched (stories bar, a ?live= link, or its notification). */
+  const [watchingLiveId, setWatchingLiveId] = useState<string | null>(takeRequestedLiveId);
 
   // Phones show the list or the chat, never both.
   const isDesktop = useIsDesktop();
@@ -1187,7 +1234,16 @@ const currentUserIdRef = useRef<string | null>(null);
       const url = (data as { url?: unknown } | null)?.url;
 
       if (data?.type === "open-url" && typeof url === "string") {
-        const route = readFeedRoute(url.split("?")[1] ?? "");
+        const search = url.split("?")[1] ?? "";
+        const liveId = new URLSearchParams(search).get(LIVE_PARAM);
+
+        // "{name} is live": watch it.
+        if (liveId && isUuid(liveId)) {
+          setWatchingLiveId(liveId);
+          return;
+        }
+
+        const route = readFeedRoute(search);
         if (route) openFeedRouteRef.current(route);
       }
     };
@@ -1520,6 +1576,10 @@ const currentUserIdRef = useRef<string | null>(null);
    * ========================================================== */
 
   const [storyFeed, setStoryFeed] = useState<StoryFeed>({ mine: null, friends: [] });
+  /** Friends who are live now; `ready` is false until Live is set up. */
+  const [liveFeed, setLiveFeed] = useState<LiveFeed>({ ready: false, mine: null, friends: [] });
+  const [isGoingLive, setIsGoingLive] = useState(false);
+
   const [storyViewer, setStoryViewer] = useState<{ groups: StoryGroup[]; startUserId: string } | null>(null);
   const [isCreateStoryOpen, setIsCreateStoryOpen] = useState(false);
 
@@ -1533,6 +1593,19 @@ const currentUserIdRef = useRef<string | null>(null);
       }
     }, (error: unknown) => {
       console.error("Failed to load stories:", error);
+    });
+  };
+
+  const reloadLives = async () => {
+    return attempt(async () => {
+      const response = await fetch("/api/lives");
+      const result = await response.json().catch(() => null);
+
+      if (response.ok && result?.success && typeof result.data?.ready === "boolean") {
+        setLiveFeed(result.data as LiveFeed);
+      }
+    }, (error: unknown) => {
+      console.error("Failed to load lives:", error);
     });
   };
 
@@ -1578,17 +1651,23 @@ const currentUserIdRef = useRef<string | null>(null);
   }, [myId, isLoadingConversations]);
 
   const reloadStoriesRef = useRef(reloadStories);
+  const reloadLivesRef = useRef(reloadLives);
 
   useEffect(() => {
     reloadStoriesRef.current = reloadStories;
+    reloadLivesRef.current = reloadLives;
   });
 
   // Load now, then every minute and when the tab comes back.
   useEffect(() => {
     void reloadStoriesRef.current();
+    void reloadLivesRef.current();
 
     const handleVisible = () => {
-      if (!document.hidden) void reloadStoriesRef.current();
+      if (!document.hidden) {
+        void reloadStoriesRef.current();
+        void reloadLivesRef.current();
+      }
     };
     const intervalId = setInterval(handleVisible, 60_000);
 
@@ -3882,6 +3961,10 @@ const handleRetryMessage = (localId: string) => {
     onStarMessage: (messageId: string, starred: boolean) => {
       void handleStarMessage(messageId, starred);
     },
+    // Translation uses the same Claude as the AI chat.
+    canTranslate: companionReady === true,
+    // The AI answers right away: nothing to schedule.
+    canSchedule: !isActiveCompanion,
     onReportMessage: (message: Message) =>
       setReportTarget({
         messageId: message.id,
@@ -3995,6 +4078,7 @@ const handleRetryMessage = (localId: string) => {
                 ? () => setThemeSheetFor(selectedConversationId)
                 : undefined
             }
+            onOpenInviteLink={() => setInviteDialogFor(selectedConversationId)}
             relationship={
               activeOtherUser
                 ? getRelationship(friendsOverview, activeOtherUser.id)
@@ -4091,6 +4175,9 @@ const handleRetryMessage = (localId: string) => {
                 me={profile}
                 onCreate={() => setIsCreateStoryOpen(true)}
                 onOpen={openStories}
+                lives={liveFeed}
+                onGoLive={() => setIsGoingLive(true)}
+                onWatchLive={setWatchingLiveId}
               />
             }
             onNewConversation={() =>
@@ -4355,6 +4442,26 @@ const handleRetryMessage = (localId: string) => {
         </div>
       )}
 
+      {inviteDialogFor !== null && inviteDialogFor === selectedConversationId && activeConversation && (
+        <InviteLinkDialog
+          key={inviteDialogFor}
+          conversationId={inviteDialogFor}
+          groupName={activeConversation.name}
+          onClose={() => setInviteDialogFor(null)}
+        />
+      )}
+
+      {joinCode !== null && (
+        <JoinGroupDialog
+          code={joinCode}
+          onClose={() => setJoinCode(null)}
+          onOpenChat={(conversationId) => {
+            setJoinCode(null);
+            void refreshEverything().then(() => handleSelectConversation(conversationId));
+          }}
+        />
+      )}
+
       {themeSheetFor !== null && themeSheetFor === selectedConversationId && (
         <ThemeSheet
           key={themeSheetFor}
@@ -4511,6 +4618,26 @@ const handleRetryMessage = (localId: string) => {
           open
           onClose={() => setIsCreateStoryOpen(false)}
           onCreate={createStory}
+        />
+      )}
+
+      {isGoingLive && (
+        <LiveHostScreen
+          onClose={() => {
+            setIsGoingLive(false);
+            void reloadLives();
+          }}
+        />
+      )}
+
+      {watchingLiveId && (
+        <LiveViewerScreen
+          key={watchingLiveId}
+          liveId={watchingLiveId}
+          onClose={() => {
+            setWatchingLiveId(null);
+            void reloadLives();
+          }}
         />
       )}
 

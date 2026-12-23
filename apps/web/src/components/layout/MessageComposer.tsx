@@ -2,9 +2,9 @@
 
 import Image from "next/image";
 
-import { GifMaker, LocationDialog, PollDialog, StickerPicker } from "@/components/app/parts";
+import { GifMaker, LocationDialog, PollDialog, ScheduleDialog, StickerPicker } from "@/components/app/parts";
 import type { MessageLocation } from "@/lib/chat/location";
-import { ArrowUp, ChartBar, FileText, MapPin, Mic, Paperclip, SendHorizontal, Sticker, Trash2, X } from "lucide-react";
+import { ArrowUp, CalendarClock, ChartBar, FileText, MapPin, Mic, Paperclip, SendHorizontal, Sticker, Trash2, X } from "lucide-react";
 
 import {
   ATTACHMENT_ACCEPT,
@@ -105,6 +105,8 @@ export interface MessageComposerProps {
   onCreatePoll?: (input: PollInput) => Promise<string | null>;
   /** Photos and files can be attached (default). */
   canAttach?: boolean;
+  /** Send the text later. Resolves to an error or null. Without it, no button. */
+  onScheduleMessage?: (text: string, sendAt: Date) => Promise<string | null>;
 }
 
 /* ============================================================
@@ -134,11 +136,13 @@ export function MessageComposer({
   onSendLocation,
   onCreatePoll,
   canAttach = true,
+  onScheduleMessage,
 }: MessageComposerProps) {
   const [showStickers, setShowStickers] = useState(false);
   const [showGifMaker, setShowGifMaker] = useState(false);
   const [showPollDialog, setShowPollDialog] = useState(false);
   const [showLocationDialog, setShowLocationDialog] = useState(false);
+  const [showScheduleDialog, setShowScheduleDialog] = useState(false);
   /* ----------------------------------------------------------
    * STATE
    * ---------------------------------------------------------- */
@@ -155,6 +159,10 @@ export function MessageComposer({
     ? filterMentionCandidates(mentionCandidates, mention.query)
     : [];
   const isMentionOpen = mentionSuggestions.length > 0;
+
+  // On a phone, polls and locations (sent on their own, never with
+  // text) step aside while text is typed: room to see it.
+  const roomToType = message.trim() ? "max-sm:hidden" : "";
 
   /* ---------- voice messages ---------- */
   const recorder = useVoiceRecorder();
@@ -275,6 +283,21 @@ export function MessageComposer({
     setMessage("");
     clearSelectedFile();
     stopTyping();
+  };
+
+  /* The dialog picks the time; the box empties once it is saved. */
+  const handleSchedule = async (sendAt: Date) => {
+    if (!onScheduleMessage) {
+      return null;
+    }
+
+    const failure = await onScheduleMessage(message.trim(), sendAt);
+
+    if (!failure) {
+      setMessage("");
+    }
+
+    return failure;
   };
 
   /* ==========================================================
@@ -728,7 +751,7 @@ export function MessageComposer({
             aria-label={t("Create poll")}
             title={t("Create poll")}
             onClick={() => setShowPollDialog(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg text-(--text-secondary) transition-all duration-150 hover:scale-105 hover:bg-(--surface-hover) active:scale-95"
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg text-(--text-secondary) transition-all duration-150 hover:scale-105 hover:bg-(--surface-hover) active:scale-95 ${roomToType}`}
           >
             <ChartBar aria-hidden="true" size={22} />
           </button>
@@ -740,7 +763,7 @@ export function MessageComposer({
             aria-label={t("Send location")}
             title={t("Send location")}
             onClick={() => setShowLocationDialog(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-(--text-secondary) transition-all duration-150 hover:scale-105 hover:bg-(--surface-hover) active:scale-95"
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-(--text-secondary) transition-all duration-150 hover:scale-105 hover:bg-(--surface-hover) active:scale-95 ${roomToType}`}
           >
             <MapPin aria-hidden="true" size={22} />
           </button>
@@ -796,6 +819,21 @@ export function MessageComposer({
               placeholder:text-(--text-muted)
             "
           />
+
+          {onScheduleMessage && message.trim() && !selectedFile && (
+            <button
+              type="button"
+              onClick={() => {
+                stopTyping();
+                setShowScheduleDialog(true);
+              }}
+              aria-label={t("Schedule message")}
+              title={t("Schedule message")}
+              className="mb-1 ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-(--text-secondary) transition-all duration-150 hover:scale-105 hover:bg-(--surface-hover) hover:text-(--text-primary) active:scale-95 sm:ml-2"
+            >
+              <CalendarClock aria-hidden="true" size={20} />
+            </button>
+          )}
 
           {onSendSticker && (
             <div className="relative mb-1 ml-1 shrink-0 sm:ml-2">
@@ -897,6 +935,15 @@ export function MessageComposer({
 
       {onSendLocation && showLocationDialog && (
         <LocationDialog onClose={() => setShowLocationDialog(false)} onSend={onSendLocation} />
+      )}
+
+      {onScheduleMessage && showScheduleDialog && (
+        <ScheduleDialog
+          open
+          text={message.trim()}
+          onClose={() => setShowScheduleDialog(false)}
+          onSchedule={handleSchedule}
+        />
       )}
 
       {onSaveGif && showGifMaker && (

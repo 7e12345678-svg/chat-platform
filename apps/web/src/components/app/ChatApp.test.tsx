@@ -54,6 +54,9 @@ vi.mock("@/lib/chat/realtime", () => {
     subscribeToCallSignals: channel,
   };
 });
+vi.mock("@/lib/live/live-comments", () => ({
+  subscribeToLiveComments: () => ({ unsubscribe: () => undefined }),
+}));
 vi.mock("@/lib/chat/notifications", async (original) => ({
   ...(await original<typeof import("@/lib/chat/notifications")>()),
   playNotificationSound: playSound,
@@ -754,5 +757,94 @@ describe("ChatApp: my own GIFs", () => {
     await waitFor(() => expect(requests).toContain("POST /api/gifs/mine"));
     expect(JSON.parse(String(bodies.get("POST /api/gifs/mine")))).toEqual({ messageId: "77777777-7777-4777-8777-777777777777" });
     expect(await screen.findByText("Saved to My GIFs")).toBeTruthy();
+  });
+});
+
+describe("ChatApp: lives", () => {
+  const LIVE = "44444444-4444-4444-8444-444444444444";
+  const live = {
+    id: LIVE,
+    host: person(DARA, "Dara"),
+    title: null,
+    status: "live",
+    startedAt: "2026-12-20T08:00:00.000Z",
+    endedAt: null,
+    viewerCount: 1,
+  };
+  const ended = () => new Response(JSON.stringify({ success: false, message: "This live has ended" }), { status: 410 });
+
+  beforeEach(() => {
+    setScreen("phone");
+    replies[`POST /api/lives/${LIVE}/watch`] = ended;
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("opens a live from a /?live= link, and clears the address", async () => {
+    window.history.replaceState(null, "", `/?live=${LIVE}`);
+    render(<ChatApp />);
+
+    expect(await screen.findByText("Live ended")).toBeTruthy();
+    expect(window.location.search).toBe("");
+    expect(requests).toContain(`POST /api/lives/${LIVE}/watch`);
+  });
+
+  it("opens a live from its notification while the app is already open", async () => {
+    const listeners: ((event: MessageEvent) => void)[] = [];
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        register: async () => null,
+        addEventListener: (_type: string, listener: (event: MessageEvent) => void) => listeners.push(listener),
+        removeEventListener: () => undefined,
+      },
+    });
+
+    try {
+      render(<ChatApp />);
+      await chatRow("Dara");
+
+      act(() => {
+        for (const listener of listeners) {
+          listener(new MessageEvent("message", { data: { type: "open-url", url: `/?live=${LIVE}` } }));
+        }
+      });
+
+      expect(await screen.findByText("Live ended")).toBeTruthy();
+    } finally {
+      cleanup();
+      Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
+  it("shows friends who are live in the stories bar; a tap opens the live", async () => {
+    replies["GET /api/lives"] = () => json({ ready: true, mine: null, friends: [live] });
+    render(<ChatApp />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Dara is live" }));
+
+    expect(await screen.findByText("Live ended")).toBeTruthy();
+    await userEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    expect(screen.queryByText("Live ended")).toBeNull();
+  });
+
+  it("opens the camera screen from the Live button", async () => {
+    replies["GET /api/lives"] = () => json({ ready: true, mine: null, friends: [] });
+    render(<ChatApp />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Go live" }));
+
+    expect(await screen.findByRole("dialog", { name: "Go live" })).toBeTruthy();
+  });
+
+  it("has no Live button until Live is set up", async () => {
+    replies["GET /api/lives"] = () => json({ ready: false, mine: null, friends: [] });
+    render(<ChatApp />);
+
+    await chatRow("Dara");
+    await waitFor(() => expect(requests).toContain("GET /api/lives"));
+    expect(screen.queryByRole("button", { name: "Go live" })).toBeNull();
   });
 });

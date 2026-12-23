@@ -377,3 +377,26 @@ describe("RightPanel: theme", () => {
     expect(screen.queryByRole("button", { name: "Theme" })).toBeNull();
   });
 });
+
+describe("RightPanel: group invite link", () => {
+  afterEach(cleanup);
+
+  it("opens the invite link from a group's info", () => {
+    const onOpenInviteLink = vi.fn();
+    render(
+      <RightPanel
+        conversation={{ name: "Team", fallback: "T", kind: "group", otherUser: null, memberCount: 3 }}
+        onOpenInviteLink={onOpenInviteLink}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Invite link" }));
+    expect(onOpenInviteLink).toHaveBeenCalled();
+  });
+
+  it("has no invite link in a one-to-one chat", () => {
+    render(<RightPanel conversation={directConversation} onOpenInviteLink={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Invite link" })).toBeNull();
+  });
+});
