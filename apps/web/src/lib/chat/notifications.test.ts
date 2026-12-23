@@ -13,18 +13,28 @@ afterEach(() => {
 });
 
 describe("notification settings", () => {
-  it("defaults to desktop + sound on and remembers changes", () => {
-    expect(getNotificationSettings()).toEqual({ desktop: true, sound: true });
+  it("starts with everything on and remembers changes", () => {
+    expect(getNotificationSettings()).toEqual({ desktop: true, sound: true, callSound: true, ringtone: "classic" });
 
-    saveNotificationSettings({ desktop: false, sound: true });
+    const mine = { desktop: false, sound: true, callSound: false, ringtone: "bell" } as const;
+    saveNotificationSettings(mine);
+    expect(getNotificationSettings()).toEqual(mine);
+  });
 
-    expect(getNotificationSettings()).toEqual({ desktop: false, sound: true });
+  it("keeps calls silent for someone who had turned Sound off before", () => {
+    window.localStorage.setItem("chat-notification-settings", JSON.stringify({ desktop: true, sound: false }));
+    expect(getNotificationSettings()).toMatchObject({ sound: false, callSound: false });
+  });
+
+  it("falls back to the first ringtone when the saved one is unknown", () => {
+    window.localStorage.setItem("chat-notification-settings", JSON.stringify({ ringtone: "gone" }));
+    expect(getNotificationSettings().ringtone).toBe("classic");
   });
 
   it("ignores broken stored values", () => {
     window.localStorage.setItem("chat-notification-settings", "{not json");
 
-    expect(getNotificationSettings()).toEqual({ desktop: true, sound: true });
+    expect(getNotificationSettings()).toEqual({ desktop: true, sound: true, callSound: true, ringtone: "classic" });
   });
 });
 
@@ -46,12 +56,12 @@ describe("showDesktopNotification", () => {
     showDesktopNotification({ title: "Dara", body: "hello", tag: "c1" });
     expect(created).toEqual([{ title: "Dara", options: { body: "hello", tag: "c1", icon: undefined } }]);
 
-    saveNotificationSettings({ desktop: false, sound: true });
+    saveNotificationSettings({ ...getNotificationSettings(), desktop: false });
     showDesktopNotification({ title: "Dara", body: "again", tag: "c1" });
     expect(created).toHaveLength(1);
 
     FakeNotification.permission = "denied";
-    saveNotificationSettings({ desktop: true, sound: true });
+    saveNotificationSettings({ ...getNotificationSettings(), desktop: true });
     showDesktopNotification({ title: "Dara", body: "denied", tag: "c1" });
     expect(created).toHaveLength(1);
   });
@@ -225,12 +235,44 @@ describe("sounds", () => {
     expect(tones).toHaveLength(0);
   });
 
-  it("stays silent when Sound is off", () => {
-    sounds.saveNotificationSettings({ desktop: true, sound: false });
+  const settings = { desktop: true, sound: true, callSound: true, ringtone: "classic" } as const;
 
+  it("turns message sounds and the ringtone off separately", () => {
+    sounds.saveNotificationSettings({ ...settings, sound: false });
     sounds.playNotificationSound();
-    sounds.startRingtone()();
-
     expect(tones).toHaveLength(0);
+    sounds.startRingtone()();
+    expect(tones.length).toBeGreaterThan(0);
+
+    tones.length = 0;
+    sounds.saveNotificationSettings({ ...settings, callSound: false });
+    sounds.startRingtone()();
+    expect(tones).toHaveLength(0);
+    sounds.playNotificationSound();
+    expect(tones).toHaveLength(2);
+  });
+
+  it("rings with the chosen ringtone, each one different", () => {
+    const lengths = sounds.RINGTONES.map(({ id }) => {
+      tones.length = 0;
+      sounds.saveNotificationSettings({ ...settings, ringtone: id });
+      sounds.startRingtone()();
+      return tones.length;
+    });
+
+    expect(lengths.every((length) => length > 0)).toBe(true);
+    expect(new Set(lengths).size).toBe(sounds.RINGTONES.length);
+  });
+
+  it("lets me hear a sound that is off, one at a time", () => {
+    sounds.saveNotificationSettings({ ...settings, sound: false, callSound: false });
+
+    sounds.previewSound("classic");
+    const ring = tones.at(-1)!;
+    const stops = ring.stop.mock.calls.length;
+    sounds.previewSound("message");
+
+    expect(ring.stop.mock.calls.length).toBe(stops + 1);
+    expect(tones.length).toBeGreaterThan(2);
   });
 });

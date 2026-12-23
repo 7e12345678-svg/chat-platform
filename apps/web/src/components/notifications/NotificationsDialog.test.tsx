@@ -112,23 +112,4 @@ describe("NotificationsDialog", () => {
 
     await waitFor(() => expect(onFriendsChanged).toHaveBeenCalled());
   });
-
-  it("saves the sound setting", () => {
-    render(
-      <NotificationsDialog
-        open
-        onClose={vi.fn()}
-        incomingRequests={[]}
-        unreadConversations={[]}
-        onOpenConversation={vi.fn()}
-        onFriendsChanged={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("switch", { name: /Sound/ }));
-
-    expect(
-      JSON.parse(window.localStorage.getItem("chat-notification-settings")!),
-    ).toMatchObject({ sound: false });
-  });
 });

@@ -43,6 +43,10 @@ export const RATE_LIMITS = {
   postUpload: { limit: 60, windowMs: 60 * 60_000 },
   postInteract: { limit: 120, windowMs: 60_000 },
   performance: { limit: 30, windowMs: 10 * 60_000 },
+  /** Writing to the admins (Help & support). */
+  support: { limit: 5, windowMs: 60 * 60_000 },
+  /** A test notification to my own device. */
+  pushTest: { limit: 5, windowMs: 5 * 60_000 },
   /** Changing a chat's theme. */
   chatTheme: { limit: 20, windowMs: 60 * 60_000 },
   /** Opening the chat with the AI. */

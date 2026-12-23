@@ -22,7 +22,7 @@ export interface PushPayload {
   tag?: string;
   url: string;
   conversationId?: string;
-  kind: "message" | "call" | "friend" | "activity";
+  kind: "message" | "call" | "friend" | "activity" | "test";
 }
 
 /**
@@ -138,6 +138,61 @@ export async function sendPushToUsers(
 
   if (dead.length > 0) {
     await supabase.from("push_subscriptions").delete().in("id", dead);
+  }
+}
+
+/** One test notification to one of my own devices, and how it went. */
+export async function sendTestPush(
+  supabase: SupabaseClient,
+  userId: string,
+  endpoint: string,
+): Promise<"sent" | "missing" | "failed" | "not-configured"> {
+  if (!ensureConfigured()) {
+    return "not-configured";
+  }
+
+  const { data, error } = await supabase
+    .from("push_subscriptions")
+    .select("id, endpoint, p256dh, auth")
+    .eq("user_id", userId)
+    .eq("endpoint", endpoint)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Failed to load push subscription:", error);
+    return "failed";
+  }
+
+  if (!data) {
+    return "missing";
+  }
+
+  const row = data as SubscriptionRow;
+  const payload: PushPayload = {
+    title: "🔔 Test notification",
+    body: "Notifications work on this device.",
+    tag: "test",
+    url: "/",
+    kind: "test",
+  };
+
+  try {
+    await sendNotification(
+      { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
+      JSON.stringify(payload),
+      { TTL: 60, urgency: "high", timeout: 5000 },
+    );
+    return "sent";
+  } catch (sendError) {
+    const status = (sendError as { statusCode?: number }).statusCode;
+
+    if (status === 404 || status === 410) {
+      await supabase.from("push_subscriptions").delete().eq("id", row.id);
+      return "missing";
+    }
+
+    console.error("Test push failed:", status ?? sendError);
+    return "failed";
   }
 }
 

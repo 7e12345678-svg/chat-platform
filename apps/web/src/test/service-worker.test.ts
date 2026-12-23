@@ -72,11 +72,12 @@ function startWorker() {
   const listeners = new Map<string, (event: never) => void>();
   const preload = { enable: vi.fn(async () => undefined) };
   const showNotification = vi.fn(async () => undefined);
+  const windows: { focused: boolean; visibilityState: string }[] = [];
   const scope = {
     location: new URL("/sw.js", APP),
     addEventListener: (type: string, listener: (event: never) => void) => listeners.set(type, listener),
     skipWaiting: vi.fn(),
-    clients: { claim: vi.fn(async () => undefined), matchAll: async () => [], openWindow: vi.fn() },
+    clients: { claim: vi.fn(async () => undefined), matchAll: async () => windows, openWindow: vi.fn() },
     registration: { navigationPreload: preload, showNotification },
   };
   const source = readFileSync(path.resolve(import.meta.dirname, "../../public/sw.js"), "utf8");
@@ -86,6 +87,7 @@ function startWorker() {
   return {
     preload,
     showNotification,
+    windows,
     async push(payload: object) {
       const work: Promise<unknown>[] = [];
       listeners.get("push")!({
@@ -285,5 +287,15 @@ describe("a push notification", () => {
       "Dara",
       expect.objectContaining({ silent: false, renotify: true }),
     );
+  });
+
+  it("stays away while the app is on screen, except a test I asked for", async () => {
+    worker.windows.push({ focused: true, visibilityState: "visible" });
+
+    await worker.push({ title: "Dara", url: "/", kind: "message" });
+    expect(worker.showNotification).not.toHaveBeenCalled();
+
+    await worker.push({ title: "Test", url: "/", kind: "test" });
+    expect(worker.showNotification).toHaveBeenCalledTimes(1);
   });
 });

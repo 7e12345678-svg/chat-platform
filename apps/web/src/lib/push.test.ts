@@ -141,3 +141,31 @@ describe("web-push package", () => {
     expect(typeof sendNotification).toBe("function");
   });
 });
+
+describe("sendTestPush", () => {
+  const row = { id: "s1", endpoint: "https://fcm.googleapis.com/a", p256dh: "k1", auth: "a1" };
+  const database = (data: unknown) =>
+    createFakeSupabase((query: FakeQuery) => ({ data: query.operation === "select" ? data : null, error: null }));
+
+  it("sends one marked as a test", async () => {
+    const { sendTestPush } = await loadPush();
+    mockSend.mockResolvedValueOnce({});
+
+    expect(await sendTestPush(database(row).client as never, "u1", row.endpoint)).toBe("sent");
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockSend.mock.calls[0][1])).toMatchObject({ kind: "test" });
+  });
+
+  it("sends nothing to a device that isn't mine, and tells what failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { sendTestPush } = await loadPush();
+
+    expect(await sendTestPush(database(null).client as never, "u1", row.endpoint)).toBe("missing");
+    expect(mockSend).not.toHaveBeenCalled();
+
+    mockSend.mockRejectedValueOnce({ statusCode: 410 });
+    expect(await sendTestPush(database(row).client as never, "u1", row.endpoint)).toBe("missing");
+    mockSend.mockRejectedValueOnce({ statusCode: 403 });
+    expect(await sendTestPush(database(row).client as never, "u1", row.endpoint)).toBe("failed");
+  });
+});
