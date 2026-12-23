@@ -275,3 +275,42 @@ body {
   border-radius: 0.75rem;
   animation: message-flash 1.6s ease-out;
 }
+
+/* A heart floating up the side of a live video. */
+@keyframes live-heart {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-1.5rem) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14rem) scale(1.1);
+  }
+}
+
+@keyframes live-heart-fade {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.live-heart {
+  position: absolute;
+  bottom: 0;
+  opacity: 0;
+  animation: live-heart 2.4s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-heart {
+    animation: live-heart-fade 1.2s ease-out forwards;
+  }
+}

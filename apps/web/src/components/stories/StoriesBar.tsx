@@ -1,8 +1,11 @@
 "use client";
 
+import { Radio } from "lucide-react";
+
 import { Avatar } from "@/components/ui/Avatar";
 import { getInitial, type Profile } from "@/lib/profiles/profile";
 import { t } from "@/lib/i18n";
+import type { ApiLive, LiveFeed } from "@/lib/live/shared";
 import type { StoryFeed, StoryGroup } from "@/lib/stories";
 
 export interface StoriesBarProps {
@@ -11,6 +14,37 @@ export interface StoriesBarProps {
   onCreate: () => void;
   /** Open the viewer at this person's stories. */
   onOpen: (userId: string) => void;
+  /** Friends who are live now; no Live button until `ready`. */
+  lives?: LiveFeed;
+  onGoLive?: () => void;
+  onWatchLive?: (liveId: string) => void;
+}
+
+/** A friend who is live: red ring and a LIVE badge. */
+function LiveRing({ live, onClick }: { live: ApiLive; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={t("{name} is live", { name: live.host.displayName })}
+      className="flex w-16 shrink-0 flex-col items-center gap-1"
+    >
+      <span className="relative rounded-full bg-red-600 p-[2px]">
+        <span className="block rounded-full bg-(--background) p-[2px]">
+          <Avatar
+            src={live.host.avatarUrl ?? undefined}
+            alt={live.host.displayName}
+            fallback={getInitial(live.host.displayName)}
+            size="md"
+          />
+        </span>
+        <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-red-600 px-1 text-[9px] font-bold leading-tight text-white">
+          {t("LIVE")}
+        </span>
+      </span>
+      <span className="w-full truncate text-center text-[11px] text-(--text-secondary)">{live.host.displayName}</span>
+    </button>
+  );
 }
 
 function Ring({ group, label, onClick }: { group: StoryGroup; label: string; onClick: () => void }) {
@@ -44,7 +78,9 @@ function Ring({ group, label, onClick }: { group: StoryGroup; label: string; onC
 }
 
 /** Row of story circles above the chat list. */
-export function StoriesBar({ feed, me, onCreate, onOpen }: StoriesBarProps) {
+export function StoriesBar({ feed, me, onCreate, onOpen, lives, onGoLive, onWatchLive }: StoriesBarProps) {
+  const liveFriends = lives?.ready ? lives.friends : [];
+
   return (
     <div
       role="region"
@@ -85,6 +121,24 @@ export function StoriesBar({ feed, me, onCreate, onOpen }: StoriesBarProps) {
         </button>
       )}
 
+      {lives?.ready && onGoLive && (
+        <button
+          type="button"
+          onClick={onGoLive}
+          aria-label={t("Go live")}
+          className="flex w-16 shrink-0 flex-col items-center gap-1"
+        >
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-red-600 text-white">
+            <Radio aria-hidden="true" size={22} />
+          </span>
+          <span className="w-full truncate text-center text-[11px] text-(--text-secondary)">{t("Live")}</span>
+        </button>
+      )}
+
+      {liveFriends.map((live) => (
+        <LiveRing key={live.id} live={live} onClick={() => onWatchLive?.(live.id)} />
+      ))}
+
       {feed.friends.map((group) => (
         <Ring
           key={group.user.id}
@@ -94,7 +148,7 @@ export function StoriesBar({ feed, me, onCreate, onOpen }: StoriesBarProps) {
         />
       ))}
 
-      {feed.friends.length === 0 && (
+      {feed.friends.length === 0 && liveFriends.length === 0 && (
         <p className="self-center px-2 text-xs text-(--text-muted)">{t("Friends' stories show up here")}</p>
       )}
     </div>

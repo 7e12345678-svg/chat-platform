@@ -112,7 +112,7 @@ describe("browser bundle", () => {
     const entries = [...clientFiles(path.join(SRC, "components")), ...clientFiles(path.join(SRC, "app")).filter((file) => /page\.tsx$/.test(file))];
     const problems = entries.flatMap((entry) => {
       const { packages } = loadedWith(path.relative(SRC, entry));
-      return ["zod", "web-push", "next/headers", "@anthropic-ai/sdk"]
+      return ["zod", "web-push", "next/headers", "@anthropic-ai/sdk", "aws4fetch"]
         .filter((name) => packages.has(name))
         .map((name) => `${path.relative(SRC, entry)} loads ${name} through ${packages.get(name)}`);
     });
@@ -135,6 +135,9 @@ describe("browser bundle", () => {
       "components/companion/CompanionIntroDialog.tsx",
       "components/feed/FeedView.tsx",
       "components/friends/FriendsDialog.tsx",
+      "components/live/LiveHostScreen.tsx",
+      "components/live/LiveRecordings.tsx",
+      "components/live/LiveViewerScreen.tsx",
       "components/media/PhotoEditor.tsx",
       "components/moderation/ReportDialog.tsx",
       "components/notifications/NotificationsDialog.tsx",

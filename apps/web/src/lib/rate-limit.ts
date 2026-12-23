@@ -55,6 +55,13 @@ export const RATE_LIMITS = {
   inviteJoin: { limit: 30, windowMs: 60 * 60_000 },
   /** Scheduling a message for later, or sending or cancelling one. */
   scheduleMessage: { limit: 60, windowMs: 60 * 60_000 },
+  /** Going live (each one opens a Cloudflare session). */
+  liveStart: { limit: 10, windowMs: 60 * 60_000 },
+  /** Comments and hearts during a live. */
+  liveComment: { limit: 20, windowMs: 60_000 },
+  liveHeart: { limit: 60, windowMs: 60_000 },
+  /** Signed upload links for a live's recording parts. */
+  livePart: { limit: 600, windowMs: 60 * 60_000 },
 } satisfies Record<string, RateLimitRule>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

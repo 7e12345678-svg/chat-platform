@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bookmark, Clapperboard, FileText, Grid3x3, ImageIcon, MessageCircle, Pencil, Plus, UserCheck, UserPlus, type LucideIcon } from "lucide-react";
+import { Bookmark, Clapperboard, FileText, Grid3x3, ImageIcon, MessageCircle, Pencil, Plus, Radio, UserCheck, UserPlus, type LucideIcon } from "lucide-react";
 
+import { LiveRecordings } from "@/components/live/LiveRecordings";
 import { Avatar } from "@/components/ui/Avatar";
 import { t, tn } from "@/lib/i18n";
 import { MAX_BIO_LENGTH, type ApiPost, type SocialProfile } from "@/lib/posts-shared";
@@ -26,7 +27,7 @@ export interface ProfilePageProps {
   onMessage?: (profile: Profile) => void;
 }
 
-type Tab = "posts" | "reels" | "saved" | "drafts";
+type Tab = "posts" | "reels" | "saved" | "drafts" | "lives";
 
 export function ProfilePage({
   me,
@@ -99,14 +100,15 @@ export function ProfilePage({
 
   const query = (which: Tab) =>
     which === "saved" ? "feed=saved" : which === "drafts" ? "feed=drafts" : `userId=${profile.id}${which === "reels" ? "&reels=1" : ""}`;
-  const tabs: Tab[] = profile.isMe ? ["posts", "reels", "saved", "drafts"] : ["posts", "reels"];
+  const tabs: Tab[] = profile.isMe ? ["posts", "reels", "lives", "saved", "drafts"] : ["posts", "reels", "lives"];
   const tabLabel: Record<Tab, string> = {
     posts: t("Posts"),
     reels: t("Reels"),
     saved: t("Saved"),
     drafts: t("Drafts"),
+    lives: t("Live videos"),
   };
-  const tabIcon: Record<Tab, LucideIcon> = { posts: Grid3x3, reels: Clapperboard, saved: Bookmark, drafts: FileText };
+  const tabIcon: Record<Tab, LucideIcon> = { posts: Grid3x3, reels: Clapperboard, saved: Bookmark, drafts: FileText, lives: Radio };
   const unpublished = Boolean(created && (created.isDraft || created.scheduledFor));
 
   return (
@@ -205,7 +207,8 @@ export function ProfilePage({
             aria-selected={tab === item}
             onClick={() => setTab(item)}
             className={[
-              "flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-medium",
+              // Five tabs on a phone: the icon above a smaller label.
+              "flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-medium max-sm:flex-col max-sm:gap-0.5 max-sm:text-[11px] max-sm:leading-tight",
               tab === item ? "bg-(--surface-active) text-(--text-primary)" : "text-(--text-secondary) hover:bg-(--surface-hover)",
             ].join(" ")}
           >
@@ -218,39 +221,43 @@ export function ProfilePage({
         ))}
       </div>
 
-      <PostGridPane
-        key={query(tab)}
-        me={me}
-        query={query(tab)}
-        created={
-          !profile.isMe
-            ? null
-            : tab === "drafts"
-              ? unpublished
-                ? created
-                : null
-              : unpublished
-                ? null
-                : tab === "posts" || (tab === "reels" && created?.isReel)
+      {tab === "lives" ? (
+        <LiveRecordings userId={profile.id} isMe={profile.isMe} />
+      ) : (
+        <PostGridPane
+          key={query(tab)}
+          me={me}
+          query={query(tab)}
+          created={
+            !profile.isMe
+              ? null
+              : tab === "drafts"
+                ? unpublished
                   ? created
                   : null
-        }
-        emptyText={
-          tab === "saved"
-            ? t("Posts you save show up here. Only you can see them.")
-            : tab === "drafts"
-              ? t("Drafts and scheduled posts show up here. Only you can see them.")
-            : tab === "reels"
-              ? t("No reels yet")
-              : profile.isMe
-                ? t("You haven't posted yet")
-                : t("No posts to show")
-        }
-        onOpenProfile={onOpenProfile}
-        onOpenTag={onOpenTag}
-        onReport={onReport}
-        onToast={onToast}
-      />
+                : unpublished
+                  ? null
+                  : tab === "posts" || (tab === "reels" && created?.isReel)
+                    ? created
+                    : null
+          }
+          emptyText={
+            tab === "saved"
+              ? t("Posts you save show up here. Only you can see them.")
+              : tab === "drafts"
+                ? t("Drafts and scheduled posts show up here. Only you can see them.")
+              : tab === "reels"
+                ? t("No reels yet")
+                : profile.isMe
+                  ? t("You haven't posted yet")
+                  : t("No posts to show")
+          }
+          onOpenProfile={onOpenProfile}
+          onOpenTag={onOpenTag}
+          onReport={onReport}
+          onToast={onToast}
+        />
+      )}
 
       {editing && (
         <EditProfileDialog

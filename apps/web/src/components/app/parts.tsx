@@ -37,6 +37,16 @@ export const StoryViewer = lazyPart(
   closes,
 );
 
+export const LiveHostScreen = lazyPart(
+  () => import("@/components/live/LiveHostScreen").then((module) => module.LiveHostScreen),
+  closes,
+);
+
+export const LiveViewerScreen = lazyPart(
+  () => import("@/components/live/LiveViewerScreen").then((module) => module.LiveViewerScreen),
+  closes,
+);
+
 export const CreateStoryDialog = lazyPart(
   () => import("@/components/stories/CreateStoryDialog").then((module) => module.CreateStoryDialog),
   closes,
@@ -133,6 +143,7 @@ const CALLS = [CallOverlay, GroupCallOverlay];
 const OTHERS = [
   FeedView,
   StoryViewer,
+  LiveViewerScreen,
   ImageViewer,
   NewConversationDialog,
   CompanionIntroDialog,
@@ -142,6 +153,7 @@ const OTHERS = [
   GifMaker,
   ProfileSettingsDialog,
   CreateStoryDialog,
+  LiveHostScreen,
   ForwardDialog,
   LocationDialog,
   PollDialog,

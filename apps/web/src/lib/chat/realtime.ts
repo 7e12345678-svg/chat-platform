@@ -471,7 +471,8 @@ export function subscribeToCallSignals(
   return channel;
 }
 
-async function authorizeAndSubscribe(
+/** Gives Realtime the signed-in session (for RLS), then subscribes. */
+export async function authorizeAndSubscribe(
   supabase: ReturnType<typeof createSupabaseBrowserClient>,
   channel: ReturnType<ReturnType<typeof createSupabaseBrowserClient>["channel"]>,
   onStatus?: (status: string, error?: Error) => void,
