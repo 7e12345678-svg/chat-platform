@@ -3,6 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { IDLE_CALL, type CallSnapshot } from "@/lib/calls/call-controller";
 
+const ringtone = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
+vi.mock("@/lib/chat/notifications", () => ({
+  startRingtone: () => {
+    ringtone.start();
+    return ringtone.stop;
+  },
+}));
+
 import { CallOverlay, formatCallDuration } from "./CallOverlay";
 
 const handlers = () => ({
@@ -55,6 +63,24 @@ describe("CallOverlay", () => {
 
     expect(actions.onAccept).toHaveBeenCalled();
     expect(actions.onDecline).toHaveBeenCalled();
+  });
+
+  it("rings only while the call comes in, and stops when it is answered", () => {
+    const show = (phase: CallSnapshot["phase"]) => (
+      <CallOverlay call={withPhase({ phase })} peerName="Dara" {...handlers()} />
+    );
+    ringtone.start.mockClear();
+    ringtone.stop.mockClear();
+
+    const { rerender } = render(show("outgoing"));
+    expect(ringtone.start).not.toHaveBeenCalled();
+
+    rerender(show("incoming"));
+    expect(ringtone.start).toHaveBeenCalledTimes(1);
+    expect(ringtone.stop).not.toHaveBeenCalled();
+
+    rerender(show("connecting"));
+    expect(ringtone.stop).toHaveBeenCalledTimes(1);
   });
 
   it("shows mute and hang up while calling (no camera button for voice)", () => {

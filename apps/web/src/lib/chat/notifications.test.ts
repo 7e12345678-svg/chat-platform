@@ -1,9 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   formatDocumentTitle,
   getNotificationSettings,
-  playNotificationSound,
   saveNotificationSettings,
   showDesktopNotification,
 } from "./notifications";
@@ -99,30 +98,139 @@ describe("formatDocumentTitle", () => {
   });
 });
 
-describe("playNotificationSound", () => {
-  it("wakes a sound engine the browser started paused (made before the first tap)", () => {
-    const resume = vi.fn().mockResolvedValue(undefined);
-    const node = () => ({
-      connect: vi.fn((target: unknown) => target),
-      start: vi.fn(),
-      stop: vi.fn(),
-      frequency: { value: 0 },
-      gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+describe("sounds", () => {
+  let state: AudioContextState | "interrupted";
+  /** What resume() ends in: "running", or still blocked until a tap. */
+  let resumesTo: AudioContextState;
+  let resume: ReturnType<typeof vi.fn<() => Promise<void>>>;
+  let tones: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }[];
+  let sounds: typeof import("./notifications");
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    window.localStorage.clear();
+    state = "running";
+    resumesTo = "running";
+    tones = [];
+    resume = vi.fn(async () => {
+      state = resumesTo;
     });
 
-    class FakeAudioContext {
-      state = "suspended";
-      currentTime = 0;
-      destination = {};
-      resume = resume;
-      createOscillator = node;
-      createGain = node;
-    }
+    const param = () => ({ value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() });
 
-    vi.stubGlobal("AudioContext", FakeAudioContext);
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        currentTime = 0;
+        destination = {};
+        resume = resume;
+        get state() {
+          return state;
+        }
+        createGain() {
+          return { connect: (target: unknown) => target, gain: param() };
+        }
+        createOscillator() {
+          const tone = { start: vi.fn(), stop: vi.fn() };
+          tones.push(tone);
+          return { ...tone, connect: (target: unknown) => target, frequency: param() };
+        }
+      },
+    );
 
-    playNotificationSound();
+    // The sound engine is kept for the page's life: a new page each time.
+    vi.resetModules();
+    sounds = await import("./notifications");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("dings for a message", () => {
+    sounds.playNotificationSound();
+
+    expect(tones).toHaveLength(2);
+  });
+
+  it.each(["suspended", "interrupted"] as const)("wakes an engine that is %s, then dings", async (paused) => {
+    state = paused;
+
+    sounds.playNotificationSound();
+    expect(tones).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(resume).toHaveBeenCalled();
+    expect(tones).toHaveLength(2);
+  });
+
+  it("drops a sound the browser blocks, instead of playing them all at once later", async () => {
+    state = "suspended";
+    let allow = () => {};
+    resume.mockImplementation(() => new Promise<void>((resolve) => (allow = resolve)));
+
+    sounds.playNotificationSound();
+    await vi.advanceTimersByTimeAsync(5000);
+    state = "running";
+    allow();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(tones).toHaveLength(0);
+  });
+
+  it("is allowed to sound from the first tap on, until cleaned up", () => {
+    state = "suspended";
+    const stop = sounds.keepSoundUnlocked();
+    expect(resume).not.toHaveBeenCalled();
+
+    document.dispatchEvent(new Event("click"));
+    expect(resume).toHaveBeenCalledTimes(1);
+
+    // iOS pauses it again in the background: the next tap wakes it.
+    state = "suspended";
+    document.dispatchEvent(new Event("touchend"));
+    expect(resume).toHaveBeenCalledTimes(2);
+
+    stop();
+    state = "suspended";
+    document.dispatchEvent(new Event("click"));
+    expect(resume).toHaveBeenCalledTimes(2);
+  });
+
+  it("rings again and again until stopped, and goes quiet at once", () => {
+    const stop = sounds.startRingtone();
+    const first = tones.length;
+    // A ring is not the message ding.
+    expect(first).toBeGreaterThan(2);
+
+    vi.advanceTimersByTime(sounds.RING_INTERVAL_MS);
+    expect(tones).toHaveLength(first * 2);
+
+    const cutShort = tones.at(-1)!;
+    const stopsBefore = cutShort.stop.mock.calls.length;
+    stop();
+    expect(cutShort.stop.mock.calls.length).toBe(stopsBefore + 1);
+
+    vi.advanceTimersByTime(sounds.RING_INTERVAL_MS * 3);
+    expect(tones).toHaveLength(first * 2);
+  });
+
+  it("doesn't ring after an answer that came while the engine was waking", async () => {
+    state = "suspended";
+
+    sounds.startRingtone()();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(tones).toHaveLength(0);
+  });
+
+  it("stays silent when Sound is off", () => {
+    sounds.saveNotificationSettings({ desktop: true, sound: false });
+
+    sounds.playNotificationSound();
+    sounds.startRingtone()();
+
+    expect(tones).toHaveLength(0);
   });
 });

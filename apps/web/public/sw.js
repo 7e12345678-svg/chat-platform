@@ -200,6 +200,8 @@ self.addEventListener("push", (event) => {
         body: payload.body || "",
         tag: payload.tag || undefined,
         renotify: Boolean(payload.tag),
+        // The device plays its own sound (its settings decide).
+        silent: false,
         icon: "/icons/icon-192.png",
         badge: "/icons/badge-96.png",
         requireInteraction: payload.kind === "call",

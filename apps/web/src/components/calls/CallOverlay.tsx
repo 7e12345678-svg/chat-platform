@@ -6,7 +6,7 @@ import { Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Video, VideoOff, V
 import { Avatar } from "@/components/ui/Avatar";
 import type { CallSnapshot } from "@/lib/calls/call-controller";
 import { isScreenShareSupported } from "@/lib/calls/media";
-import { playNotificationSound } from "@/lib/chat/notifications";
+import { startRingtone } from "@/lib/chat/notifications";
 import { getInitial } from "@/lib/profiles/profile";
 import { t } from "@/lib/i18n";
 
@@ -22,8 +22,6 @@ export interface CallOverlayProps {
   /** Without it (or without browser support), no share button. */
   onToggleScreenShare?: () => void;
 }
-
-const RING_INTERVAL_MS = 2000;
 
 /** "1:05", "12:30", "1:02:03" */
 export function formatCallDuration(totalSeconds: number): string {
@@ -143,10 +141,7 @@ function CallOverlayContent({
       return;
     }
 
-    playNotificationSound();
-    const intervalId = setInterval(playNotificationSound, RING_INTERVAL_MS);
-
-    return () => clearInterval(intervalId);
+    return startRingtone();
   }, [call.phase]);
 
   const inCall = call.phase === "connecting" || call.phase === "active";
