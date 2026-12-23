@@ -145,6 +145,13 @@ export const km: Record<string, string> = {
   "Remove star": "ដកផ្កាយចេញ",
   "Star": "ដាក់ផ្កាយ",
   "Unstar": "ដកផ្កាយ",
+  "Translate": "បកប្រែ",
+  "Hide translation": "លាក់ការបកប្រែ",
+  "Translation": "ការបកប្រែ",
+  "Translating…": "កំពុងបកប្រែ…",
+  "This message can't be translated.": "មិនអាចបកប្រែសារនេះបានទេ។",
+  "Could not translate the message. Please try again.": "មិនអាចបកប្រែសារបានទេ។ សូមព្យាយាមម្តងទៀត។",
+  "You translated too many messages. Please try again later.": "អ្នកបានបកប្រែសារច្រើនពេក។ សូមព្យាយាមម្តងទៀតពេលក្រោយ។",
   "Added to starred messages": "បានបន្ថែមទៅសារដាក់ផ្កាយ",
   "Could not update the star": "មិនអាចធ្វើបច្ចុប្បន្នភាពផ្កាយបានទេ",
 

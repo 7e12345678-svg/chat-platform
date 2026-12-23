@@ -393,3 +393,73 @@ describe("ChatArea: chat themes", () => {
     expect(screen.queryByRole("button", { name: /reply/i })).toBeNull();
   });
 });
+
+describe("ChatArea: translate a message", () => {
+  const openMenu = () => fireEvent.click(screen.getAllByRole("button", { name: "Message options" })[0]);
+  const answer = (status: number, body: unknown) =>
+    vi.mocked(fetch).mockImplementation((input) =>
+      Promise.resolve(
+        String(input).endsWith("/translate")
+          ? new Response(JSON.stringify(body), { status })
+          : new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }),
+      ),
+    );
+
+  it("isn't offered when translation is off (no Claude key)", () => {
+    render(<ChatArea {...baseProps} messages={[message({ text: "សួស្តី" })]} />);
+
+    openMenu();
+    expect(screen.queryByRole("button", { name: "Translate" })).toBeNull();
+  });
+
+  it("shows the translation under the message, and hides and shows it again without asking twice", async () => {
+    answer(200, { success: true, data: { text: "Hello", to: "en" } });
+    render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "សួស្តី" })]} />);
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+
+    expect(await screen.findByText("Hello")).toBeTruthy();
+    expect(screen.getByText("Translation")).toBeTruthy();
+    expect(screen.getByText("សួស្តី")).toBeTruthy();
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith("/api/conversations/c1/messages/m1/translate", { method: "POST" });
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Hide translation" }));
+    expect(screen.queryByText("Hello")).toBeNull();
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    expect(screen.getByText("Hello")).toBeTruthy();
+
+    const translateCalls = vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith("/translate"));
+    expect(translateCalls).toHaveLength(1);
+  });
+
+  it("says why when it can't translate, and tries again on the next tap", async () => {
+    answer(429, { success: false, message: "Too many requests." });
+    render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "See you" })]} />);
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("You translated too many messages. Please try again later.");
+
+    answer(200, { success: true, data: { text: "ជួបគ្នា", to: "km" } });
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    expect(await screen.findByText("ជួបគ្នា")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops a translation once the message is edited", async () => {
+    answer(200, { success: true, data: { text: "Hello", to: "en" } });
+    const { rerender } = render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "សួស្តី" })]} />);
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    expect(await screen.findByText("Hello")).toBeTruthy();
+
+    rerender(<ChatArea {...baseProps} canTranslate messages={[message({ text: "លាហើយ" })]} />);
+    expect(screen.queryByText("Hello")).toBeNull();
+  });
+});

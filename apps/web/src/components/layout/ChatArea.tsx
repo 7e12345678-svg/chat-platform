@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowLeft, Ban, Check, CheckCheck, ChevronDown, ChevronUp, CircleAlert, Clock, FileText, Flag, Forward, Heart, ImagePlus, MessageCircle, Pencil, Phone, Pin, Reply, Search, Star, Trash2, Video, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, Ban, Check, CheckCheck, ChevronDown, ChevronUp, CircleAlert, Clock, FileText, Flag, Forward, Heart, ImagePlus, Languages, MessageCircle, Pencil, Phone, Pin, Reply, Search, Star, Trash2, Video, X } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -36,6 +36,7 @@ import { PollCard } from "@/components/chat/PollCard";
 import { withMyReactions, type MyReaction, type ReactionSummary } from "@/lib/chat/reactions-shared";
 import { subscribeToReactions } from "@/lib/chat/realtime";
 import { t, tn } from "@/lib/i18n";
+import { requestTranslation } from "@/lib/chat/translate-client";
 
 /* ============================================================
    TYPES
@@ -128,6 +129,12 @@ export interface UserPresence {
   lastSeen?: string;
   lastSeenAt?: number;
 }
+
+/** "Translate" on a message: `source` is the text it was asked for. */
+type MessageTranslation =
+  | { state: "loading"; source: string }
+  | { state: "shown" | "hidden"; source: string; text: string }
+  | { state: "error"; source: string; message: string };
 
 /**
  * Props ដែលទទួលបានពីទំព័រមេ។
@@ -223,6 +230,8 @@ export interface ChatAreaProps {
   starredMessageIds?: Set<string>;
   onStarMessage?: (messageId: string, starred: boolean) => void;
   onReportMessage?: (message: Message) => void;
+  /** Offer "Translate" (Khmer ↔ English) on text messages. */
+  canTranslate?: boolean;
 
   isTyping?: boolean;
   onBack?: () => void;
@@ -316,14 +325,44 @@ async function fetchConversationReactions(
 
 
 /** Short text for a reply preview (attachments have no text). */
-// Tallest message menu (9 items) and the smallest it may shrink
+// Tallest message menu (10 items) and the smallest it may shrink
 // to before scrolling; gap between the ⋯ button and the menu.
-const MESSAGE_MENU_HEIGHT = 340;
+const MESSAGE_MENU_HEIGHT = 380;
 const MIN_MENU_HEIGHT = 160;
 const MENU_GAP = 44;
 
 function describeForReply(message: Message): string {
   return describeMessageForPreview(message);
+}
+
+/** Under the message text: my translation of it, or why there is none. */
+function TranslationNote({ translation, isMine }: { translation: MessageTranslation | null; isMine: boolean }) {
+  if (!translation || translation.state === "hidden") return null;
+
+  const muted = isMine ? "text-white/70" : "text-(--text-secondary)";
+
+  if (translation.state === "loading") {
+    return (
+      <p role="status" className={`mt-1.5 text-xs italic ${muted}`}>
+        {t("Translating…")}
+      </p>
+    );
+  }
+
+  if (translation.state === "error") {
+    return (
+      <p role="alert" className={`mt-1.5 text-xs ${isMine ? "text-white/80" : "text-red-400"}`}>
+        {translation.message}
+      </p>
+    );
+  }
+
+  return (
+    <div className={`mt-1.5 border-t pt-1.5 ${isMine ? "border-white/25" : "border-(--border)"}`}>
+      <p className={`mb-0.5 text-[11px] font-medium ${muted}`}>{t("Translation")}</p>
+      <p className="whitespace-pre-wrap break-words text-sm leading-5">{translation.text}</p>
+    </div>
+  );
 }
 
 /** Message text with @mentions highlighted (known members only). */
@@ -487,6 +526,7 @@ export function ChatArea({
   starredMessageIds,
   onStarMessage,
   onReportMessage,
+  canTranslate = false,
   onOpenImage,
   onOpenPost,
   onSendSticker,
@@ -631,6 +671,47 @@ const handleSaveEdit = () => {
   const [activeMessageId, setActiveMessageId] = useState<string | null>(
     null,
   );
+
+  /* ==========================================================
+   * TRANSLATIONS (only for me, never saved)
+   *
+   * Kept with the text they translate: after an edit the old
+   * translation no longer shows.
+   * ========================================================== */
+
+  const [translations, setTranslations] = useState<Record<string, MessageTranslation>>({});
+
+  const translationOf = (message: Message): MessageTranslation | null => {
+    const translation = translations[message.id];
+    return translation && translation.source === message.text ? translation : null;
+  };
+
+  const handleTranslate = (message: Message) => {
+    const current = translationOf(message);
+    setActiveMessageId(null);
+
+    if (current?.state === "loading") return;
+
+    if (current?.state === "shown" || current?.state === "hidden") {
+      setTranslations((all) => ({
+        ...all,
+        [message.id]: { ...current, state: current.state === "shown" ? "hidden" : "shown" },
+      }));
+      return;
+    }
+
+    const source = message.text;
+    setTranslations((all) => ({ ...all, [message.id]: { state: "loading", source } }));
+
+    void requestTranslation(conversationId, message.id).then((result) => {
+      setTranslations((all) => ({
+        ...all,
+        [message.id]: result.ok
+          ? { state: "shown", source, text: result.text }
+          : { state: "error", source, message: result.message },
+      }));
+    });
+  };
 
   /* ==========================================================
  * ស្ថានភាពកែសម្រួលសារ
@@ -2116,6 +2197,7 @@ useEffect(() => {
               myUsername={currentUsername}
             />
           )}
+          <TranslationNote translation={translationOf(message)} isMine={isMine} />
           {sharedPostId ? (
             <SharedPostCard postId={sharedPostId} isMine={isMine} onOpen={onOpenPost} />
           ) : url ? (
@@ -2533,6 +2615,17 @@ useEffect(() => {
         >
           <Flag aria-hidden="true" size={15} />
           <span>{t("Report")}</span>
+        </button>
+      )}
+
+      {canTranslate && message.text.trim() && !message.deleted && !message.poll && !message.callInfo && !message.location && (
+        <button
+          type="button"
+          onClick={() => handleTranslate(message)}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
+        >
+          <Languages aria-hidden="true" size={15} />
+          <span>{translationOf(message)?.state === "shown" ? t("Hide translation") : t("Translate")}</span>
         </button>
       )}
 

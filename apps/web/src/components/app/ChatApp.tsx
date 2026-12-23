@@ -3882,6 +3882,8 @@ const handleRetryMessage = (localId: string) => {
     onStarMessage: (messageId: string, starred: boolean) => {
       void handleStarMessage(messageId, starred);
     },
+    // Translation uses the same Claude as the AI chat.
+    canTranslate: companionReady === true,
     onReportMessage: (message: Message) =>
       setReportTarget({
         messageId: message.id,
