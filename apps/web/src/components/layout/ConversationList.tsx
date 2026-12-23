@@ -7,6 +7,7 @@ import { CompanionRow, type CompanionOffer } from "@/components/companion/Compan
 import { ChatRowsOutline } from "@/components/layout/ChatRowsOutline";
 import { Avatar } from "@/components/ui/Avatar";
 import { usePullToRefresh } from "@/components/ui/usePullToRefresh";
+import { useDraft } from "@/lib/chat/drafts";
 import { t } from "@/lib/i18n";
 import {
   EMPTY_SETTINGS,
@@ -47,6 +48,8 @@ export type ChatTab = string;
  */
 export interface ConversationListProps {
   selectedConversationId: string;
+  /** false: the selected chat isn't showing (a phone back on this list). */
+  isChatOnScreen?: boolean;
   onSelectConversation: (conversationId: string) => void;
   unreadCounts: Record<string, number>;
   /** Unread messages that @mention me, per conversation. */
@@ -231,6 +234,19 @@ function ChatMenu({
   );
 }
 
+/** Text I typed there but didn't send, else the last message. */
+function DraftOrPreview({ conversationId, preview }: { conversationId: string; preview?: string }) {
+  const draft = useDraft(conversationId);
+
+  return draft ? (
+    <>
+      <span className="font-medium text-red-400">{t("Draft:")}</span> {draft}
+    </>
+  ) : (
+    preview
+  );
+}
+
 /* ============================================================
  * COMPONENT
  * ============================================================ */
@@ -247,6 +263,7 @@ export function ConversationList({
   isLoading = false,
   onRetry,
   selectedConversationId,
+  isChatOnScreen = true,
   onSelectConversation,
   unreadCounts,
   mentionCounts = {},
@@ -637,7 +654,13 @@ export function ConversationList({
                                 : "text-(--text-secondary)",
                           ].join(" ")}
                         >
-                          {conversation.typing ? t("typing...") : lastMessagePreview}
+                          {conversation.typing ? (
+                            t("typing...")
+                          ) : (isSelected && isChatOnScreen) || unreadCount > 0 ? (
+                            lastMessagePreview
+                          ) : (
+                            <DraftOrPreview conversationId={conversation.id} preview={lastMessagePreview} />
+                          )}
                         </p>
 
                         <div className="flex shrink-0 items-center gap-1">

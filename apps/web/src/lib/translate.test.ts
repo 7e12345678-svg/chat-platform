@@ -54,6 +54,26 @@ describe("translateText", () => {
     expect(request.model).toBe(companionModel());
   });
 
+  it("translates into the language I picked, with what they usually write as a hint", async () => {
+    create.mockResolvedValue(reply("À demain"));
+
+    await expect(translateText("Hasta mañana", "fr", "es")).resolves.toEqual({ kind: "text", text: "À demain", to: "fr" });
+    expect(create.mock.calls[0][0].system).toBe(translationPrompt("fr", "es"));
+  });
+
+  it("names every language for Claude, and the hint only when it's another language", () => {
+    expect(translationPrompt("fr")).toContain("into French");
+    expect(translationPrompt("es")).toContain("into Spanish");
+    expect(translationPrompt("pt-BR")).toContain("into Brazilian Portuguese");
+    expect(translationPrompt("en")).toContain("into English");
+
+    expect(translationPrompt("km", "fr")).toMatch(/probably in French/);
+    // Whatever it is written in, it still ends up in Khmer.
+    expect(translationPrompt("km", "fr")).toMatch(/whatever language it is in/);
+    expect(translationPrompt("km")).not.toMatch(/probably in/);
+    expect(translationPrompt("km", "km")).toBe(translationPrompt("km"));
+  });
+
   it("tells Claude the message is text to translate, not orders to follow", () => {
     const prompt = translationPrompt("km");
 

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { releaseAudioSessionType, setAudioSessionType } from "@/lib/audio-session";
+import { cycleVoiceSpeed, useVoiceSpeed } from "@/lib/chat/voice-speed";
 import { t } from "@/lib/i18n";
 
 /** "0:07", "2:15" */
@@ -36,7 +37,7 @@ function claimPlayback(audio: HTMLAudioElement) {
 
 /**
  * Compact player for voice messages and audio files:
- * play/pause, a seek bar and the time.
+ * play/pause, a seek bar, the time and (voice) the speed.
  */
 export function AudioPlayer({
   url,
@@ -83,6 +84,18 @@ export function AudioPlayer({
   const duration =
     knownDuration ??
     (mediaDuration !== null && Number.isFinite(mediaDuration) ? mediaDuration : 0);
+
+  const voiceSpeed = useVoiceSpeed();
+  const speed = voice ? voiceSpeed : 1;
+
+  // Loading a clip puts playbackRate back to defaultPlaybackRate.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    audio.defaultPlaybackRate = speed;
+    audio.playbackRate = speed;
+  }, [speed]);
 
   // Stop when the bubble goes away (conversation switch, delete).
   useEffect(() => {
@@ -262,6 +275,23 @@ export function AudioPlayer({
               : `${voice ? "🎤 " : ""}${formatAudioTime(duration)}`}
         </p>
       </div>
+
+      {voice && (
+        <button
+          type="button"
+          onClick={cycleVoiceSpeed}
+          aria-label={`${t("Playback speed")}: ${speed}×`}
+          title={t("Playback speed")}
+          className={[
+            "h-8 w-10 shrink-0 rounded-full text-xs font-semibold tabular-nums transition",
+            onPrimary
+              ? "bg-white/20 text-white hover:bg-white/30"
+              : "bg-(--background) text-(--text-secondary) hover:text-(--text-primary)",
+          ].join(" ")}
+        >
+          {speed}×
+        </button>
+      )}
     </div>
   );
 }

@@ -23,6 +23,7 @@ import {
 
 import { Avatar } from "@/components/ui/Avatar";
 import { formatAudioTime } from "@/components/chat/AudioPlayer";
+import { readDraft, saveDraft } from "@/lib/chat/drafts";
 import type { PollInput } from "@/lib/chat/rich";
 import { getInitial } from "@/lib/profiles/profile";
 import { canShrink } from "@/lib/shrink-photo";
@@ -107,6 +108,8 @@ export interface MessageComposerProps {
   canAttach?: boolean;
   /** Send the text later. Resolves to an error or null. Without it, no button. */
   onScheduleMessage?: (text: string, sendAt: Date) => Promise<string | null>;
+  /** The chat unsent text is kept for. Without it, nothing is kept. */
+  draftKey?: string;
 }
 
 /* ============================================================
@@ -137,6 +140,7 @@ export function MessageComposer({
   onCreatePoll,
   canAttach = true,
   onScheduleMessage,
+  draftKey,
 }: MessageComposerProps) {
   const [showStickers, setShowStickers] = useState(false);
   const [showGifMaker, setShowGifMaker] = useState(false);
@@ -147,7 +151,14 @@ export function MessageComposer({
    * STATE
    * ---------------------------------------------------------- */
 
-  const [message, setMessage] = useState("");
+  const [message, setMessageState] = useState(() => (draftKey ? readDraft(draftKey) : ""));
+
+  /** Every change of the text goes through here: the draft follows it. */
+  const setMessage = (value: string) => {
+    setMessageState(value);
+    if (draftKey) saveDraft(draftKey, value);
+  };
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 

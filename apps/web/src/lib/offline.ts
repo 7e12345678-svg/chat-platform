@@ -2,19 +2,23 @@
 
 import { useSyncExternalStore } from "react";
 
+import { clearDrafts } from "@/lib/chat/drafts";
+
 /* ============================================================
  * OFFLINE
  *
  * The service worker (public/sw.js) keeps the last copy of chats,
  * messages and the feed so they still show without a connection.
- * Those copies belong to the signed-in person: clear them when
- * they sign out.
+ * Those copies, and unsent text (drafts), belong to the signed-in
+ * person: clear them when they sign out.
  * ============================================================ */
 
 /** Cache names used by public/sw.js for personal data. */
 const PERSONAL_CACHE_PREFIXES = ["api-", "media-"];
 
 export async function clearOfflineData(): Promise<void> {
+  clearDrafts();
+
   if (typeof caches === "undefined") return;
 
   try {

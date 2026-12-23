@@ -163,3 +163,57 @@ describe("AudioPlayer", () => {
     expect(playButton()).toBeEnabled();
   });
 });
+
+describe("AudioPlayer: voice speed", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  const speedButton = () => screen.getByRole("button", { name: /Playback speed/ });
+  const audioIn = (container: HTMLElement) => container.querySelector("audio")!;
+
+  it("goes 1× → 1.5× → 2× → 1×, at once", () => {
+    const { container } = render(<AudioPlayer url="https://x.test/v.m4a" durationMs={3000} voice />);
+    expect(speedButton()).toHaveTextContent("1×");
+
+    fireEvent.click(speedButton());
+    expect(speedButton()).toHaveTextContent("1.5×");
+    expect(audioIn(container).playbackRate).toBe(1.5);
+
+    fireEvent.click(speedButton());
+    expect(audioIn(container).playbackRate).toBe(2);
+    // Loading a clip resets the speed to this one.
+    expect(audioIn(container).defaultPlaybackRate).toBe(2);
+
+    fireEvent.click(speedButton());
+    expect(speedButton()).toHaveTextContent("1×");
+    expect(audioIn(container).playbackRate).toBe(1);
+  });
+
+  it("applies to every voice message, and is remembered", () => {
+    const first = render(
+      <>
+        <AudioPlayer url="https://x.test/1.m4a" durationMs={3000} voice />
+        <AudioPlayer url="https://x.test/2.m4a" durationMs={3000} voice />
+      </>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: /Playback speed/ })[0]);
+    expect([...first.container.querySelectorAll("audio")].map((audio) => audio.playbackRate)).toEqual([1.5, 1.5]);
+    first.unmount();
+
+    const { container } = render(<AudioPlayer url="https://x.test/3.m4a" durationMs={3000} voice />);
+    expect(audioIn(container).playbackRate).toBe(1.5);
+  });
+
+  it("leaves audio files (songs) at normal speed", () => {
+    window.localStorage.setItem("chat:voice-speed", "2");
+    const { container } = render(<AudioPlayer url="https://x.test/song.mp3" name="song.mp3" />);
+
+    expect(screen.queryByRole("button", { name: /Playback speed/ })).not.toBeInTheDocument();
+    expect(audioIn(container).playbackRate).toBe(1);
+  });
+
+  it("ignores a broken saved speed", () => {
+    window.localStorage.setItem("chat:voice-speed", "99");
+    const { container } = render(<AudioPlayer url="https://x.test/v.m4a" durationMs={3000} voice />);
+    expect(audioIn(container).playbackRate).toBe(1);
+  });
+});

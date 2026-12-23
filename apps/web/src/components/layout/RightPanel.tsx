@@ -1,17 +1,23 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowLeft, ChevronRight, FileText, Film, Flag, Link2, Mic, Music, Palette, Pencil, UserCheck } from "lucide-react";
+import { useId, useState } from "react";
+import { ArrowLeft, ChevronRight, FileText, Film, Flag, Languages, Link2, Mic, Music, Palette, Pencil, UserCheck } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import type { MessageFile, UserPresence } from "@/components/layout/ChatArea";
 import { formatAudioTime } from "@/components/chat/AudioPlayer";
 import { formatFileSize } from "@/lib/chat/attachments";
 import type { GroupMember } from "@/lib/chat/groups";
+import {
+  LANGUAGE_LABELS,
+  TRANSLATE_LANGUAGES,
+  type AutoTranslate,
+  type TranslateLanguage,
+} from "@/lib/chat/translate-shared";
 import { isCompanion } from "@/lib/companion/shared";
 import type { Relationship } from "@/lib/friends/friend-actions";
 import { formatStatus, getInitial, type Profile } from "@/lib/profiles/profile";
-import { t } from "@/lib/i18n";
+import { getLocale, t } from "@/lib/i18n";
 
 export type RightPanelConversation = {
   name: string;
@@ -80,6 +86,16 @@ export interface RightPanelProps {
 
   /** Groups: open the invite link and its QR code. */
   onOpenInviteLink?: () => void;
+
+  /**
+   * My auto-translate in this chat (only for me). onChange turns
+   * it on or changes it (a setting) or off (null), and resolves
+   * to an error to show, or null.
+   */
+  autoTranslate?: {
+    setting: AutoTranslate | null;
+    onChange: (next: AutoTranslate | null) => Promise<string | null>;
+  };
 }
 
 /** "Theme": the look everyone in this chat sees. */
@@ -101,6 +117,108 @@ function ThemeRow({ onOpenTheme }: { onOpenTheme?: () => void }) {
         <span className="flex-1 font-medium">{t("Theme")}</span>
         <ChevronRight aria-hidden="true" size={16} className="text-(--text-muted)" />
       </button>
+    </section>
+  );
+}
+
+/** "Auto-translate": the others' messages in my language, for me only. */
+function AutoTranslateSection({ autoTranslate }: { autoTranslate?: RightPanelProps["autoTranslate"] }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fromId = useId();
+  const toId = useId();
+
+  if (!autoTranslate) {
+    return null;
+  }
+
+  const { setting, onChange } = autoTranslate;
+
+  const save = async (next: AutoTranslate | null) => {
+    setSaving(true);
+    setError(null);
+    const problem = await onChange(next);
+    setSaving(false);
+    setError(problem);
+  };
+
+  const selectClass =
+    "min-w-0 flex-1 rounded-lg border border-(--border) bg-(--surface) px-2 py-1.5 text-sm text-(--text-primary) disabled:opacity-60";
+
+  return (
+    <section className="border-b border-(--border) p-2">
+      <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2.5 text-sm hover:bg-(--surface-hover)">
+        <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-full bg-(--primary)/15 text-(--primary)">
+          <Languages size={16} />
+        </span>
+        <span className="flex-1 font-medium">{t("Auto-translate")}</span>
+        <input
+          type="checkbox"
+          checked={Boolean(setting)}
+          disabled={saving}
+          // On: into the language the app is in, from any language.
+          onChange={(event) => void save(event.target.checked ? { from: null, to: getLocale() } : null)}
+          className="accent-(--primary)"
+        />
+      </label>
+
+      {setting && (
+        <div className="space-y-2 px-2 pb-2">
+          <div className="flex items-center gap-3">
+            <label htmlFor={fromId} className="w-10 text-xs text-(--text-secondary)">
+              {t("From")}
+            </label>
+            <select
+              id={fromId}
+              value={setting.from ?? ""}
+              disabled={saving}
+              onChange={(event) =>
+                void save({ from: event.target.value ? (event.target.value as TranslateLanguage) : null, to: setting.to })
+              }
+              className={selectClass}
+            >
+              <option value="">{t("Any language")}</option>
+              {TRANSLATE_LANGUAGES.filter((language) => language !== setting.to).map((language) => (
+                <option key={language} value={language}>
+                  {LANGUAGE_LABELS[language]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <label htmlFor={toId} className="w-10 text-xs text-(--text-secondary)">
+              {t("To")}
+            </label>
+            <select
+              id={toId}
+              value={setting.to}
+              disabled={saving}
+              onChange={(event) => {
+                const to = event.target.value as TranslateLanguage;
+                void save({ from: setting.from === to ? null : setting.from, to });
+              }}
+              className={selectClass}
+            >
+              {TRANSLATE_LANGUAGES.map((language) => (
+                <option key={language} value={language}>
+                  {LANGUAGE_LABELS[language]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <p className="text-xs text-(--text-muted)">
+            {t("Messages from others show in {language}. Only you see this.", { language: LANGUAGE_LABELS[setting.to] })}
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="px-2 pb-2 text-xs text-red-400">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
@@ -179,6 +297,7 @@ function DirectInfo({
   media,
   onOpenImage,
   onOpenTheme,
+  autoTranslate,
 }: RightPanelProps & { conversation: RightPanelConversation }) {
   const otherUser = conversation.otherUser ?? null;
   const title = otherUser?.displayName ?? conversation.name;
@@ -226,6 +345,7 @@ function DirectInfo({
       </section>
 
       <ThemeRow onOpenTheme={onOpenTheme} />
+      <AutoTranslateSection autoTranslate={autoTranslate} />
 
       {otherUser && !isAi && (
         <section className="p-4">
@@ -460,6 +580,7 @@ function GroupInfo({
   onOpenImage,
   onOpenTheme,
   onOpenInviteLink,
+  autoTranslate,
 }: RightPanelProps & { conversation: RightPanelConversation }) {
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(conversation.name);
@@ -578,6 +699,7 @@ function GroupInfo({
       </section>
 
       <ThemeRow onOpenTheme={onOpenTheme} />
+      <AutoTranslateSection autoTranslate={autoTranslate} />
 
       {onOpenInviteLink && (
         <section className="border-b border-(--border) p-2">

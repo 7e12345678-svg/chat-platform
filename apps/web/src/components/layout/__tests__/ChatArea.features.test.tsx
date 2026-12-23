@@ -396,6 +396,11 @@ describe("ChatArea: chat themes", () => {
 
 describe("ChatArea: translate a message", () => {
   const openMenu = () => fireEvent.click(screen.getAllByRole("button", { name: "Message options" })[0]);
+  const translateInto = (language: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    fireEvent.click(screen.getByRole("button", { name: language }));
+  };
+  const translateCalls = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith("/translate"));
   const answer = (status: number, body: unknown) =>
     vi.mocked(fetch).mockImplementation((input) =>
       Promise.resolve(
@@ -404,6 +409,10 @@ describe("ChatArea: translate a message", () => {
           : new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }),
       ),
     );
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
 
   it("isn't offered when translation is off (no Claude key)", () => {
     render(<ChatArea {...baseProps} messages={[message({ text: "សួស្តី" })]} />);
@@ -417,23 +426,82 @@ describe("ChatArea: translate a message", () => {
     render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "សួស្តី" })]} />);
 
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    translateInto("English");
 
     expect(await screen.findByText("Hello")).toBeTruthy();
     expect(screen.getByText("Translation")).toBeTruthy();
+    expect(screen.getByText(/· English/)).toBeTruthy();
     expect(screen.getByText("សួស្តី")).toBeTruthy();
-    expect(vi.mocked(fetch)).toHaveBeenCalledWith("/api/conversations/c1/messages/m1/translate", { method: "POST" });
+    expect(translateCalls()[0]).toEqual([
+      "/api/conversations/c1/messages/m1/translate",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ to: "en" }) }),
+    ]);
 
     openMenu();
     fireEvent.click(screen.getByRole("button", { name: "Hide translation" }));
     expect(screen.queryByText("Hello")).toBeNull();
 
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    translateInto("English");
     expect(screen.getByText("Hello")).toBeTruthy();
 
-    const translateCalls = vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith("/translate"));
-    expect(translateCalls).toHaveLength(1);
+    expect(translateCalls()).toHaveLength(1);
+  });
+
+  it("offers every language, the one I used last first, and translates into the one I pick", async () => {
+    window.localStorage.setItem("chat:translate-to", "fr");
+    answer(200, { success: true, data: { text: "Hasta mañana", to: "es" } });
+    render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "See you tomorrow" })]} />);
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+
+    const list = screen.getByRole("button", { name: "Translate into" }).parentElement!;
+    expect(within(list).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Translate into",
+      "Français",
+      "ខ្មែរ",
+      "English",
+      "Español",
+      "Português (Brasil)",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Español" }));
+
+    expect(await screen.findByText("Hasta mañana")).toBeTruthy();
+    expect(screen.getByText(/· Español/)).toBeTruthy();
+    expect(translateCalls()[0][1]).toEqual(expect.objectContaining({ body: JSON.stringify({ to: "es" }) }));
+    expect(window.localStorage.getItem("chat:translate-to")).toBe("es");
+  });
+
+  it("asks again for another language", async () => {
+    answer(200, { success: true, data: { text: "Hello", to: "en" } });
+    render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "សួស្តី" })]} />);
+
+    openMenu();
+    translateInto("English");
+    expect(await screen.findByText("Hello")).toBeTruthy();
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Hide translation" }));
+    answer(200, { success: true, data: { text: "Bonjour", to: "fr" } });
+    openMenu();
+    translateInto("Français");
+
+    expect(await screen.findByText("Bonjour")).toBeTruthy();
+    expect(screen.queryByText("Hello")).toBeNull();
+    expect(translateCalls()).toHaveLength(2);
+  });
+
+  it("goes back to the message options from the language list", () => {
+    render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "សួស្តី" })]} />);
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Translate into" }));
+    expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
   });
 
   it("says why when it can't translate, and tries again on the next tap", async () => {
@@ -441,12 +509,12 @@ describe("ChatArea: translate a message", () => {
     render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "See you" })]} />);
 
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    translateInto("ខ្មែរ");
     expect((await screen.findByRole("alert")).textContent).toBe("You translated too many messages. Please try again later.");
 
     answer(200, { success: true, data: { text: "ជួបគ្នា", to: "km" } });
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    translateInto("ខ្មែរ");
     expect(await screen.findByText("ជួបគ្នា")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -456,11 +524,105 @@ describe("ChatArea: translate a message", () => {
     const { rerender } = render(<ChatArea {...baseProps} canTranslate messages={[message({ text: "សួស្តី" })]} />);
 
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Translate" }));
+    translateInto("English");
     expect(await screen.findByText("Hello")).toBeTruthy();
 
     rerender(<ChatArea {...baseProps} canTranslate messages={[message({ text: "លាហើយ" })]} />);
     expect(screen.queryByText("Hello")).toBeNull();
+  });
+});
+
+describe("ChatArea: auto-translate", () => {
+  const ID1 = "11111111-1111-4111-8111-111111111111";
+  const ID2 = "22222222-2222-4222-8222-222222222222";
+  const toFrench = { from: null, to: "fr" as const };
+  const batchCalls = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith("/translations"));
+  const translate = (texts: Record<string, string>) =>
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (String(input).endsWith("/translations")) {
+        const ids = JSON.parse(String(init?.body)).messageIds as string[];
+        const translations = ids.filter((id) => texts[id]).map((id) => ({ messageId: id, text: texts[id] }));
+        return Promise.resolve(new Response(JSON.stringify({ success: true, data: { translations, limited: false } }), { status: 200 }));
+      }
+
+      return Promise.resolve(new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }));
+    });
+
+  it("shows the others' messages in my language, with the original a tap away", async () => {
+    translate({ [ID1]: "Bonjour à tous" });
+    render(<ChatArea {...baseProps} canTranslate autoTranslate={toFrench} messages={[message({ id: ID1, text: "Hola a todos" })]} />);
+
+    expect(await screen.findByText("Bonjour à tous")).toBeTruthy();
+    expect(screen.queryByText("Hola a todos")).toBeNull();
+    expect(screen.getByText(/Translated/)).toBeTruthy();
+    expect(batchCalls()[0]).toEqual([
+      "/api/conversations/c1/translations",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ messageIds: [ID1], to: "fr", from: null }) }),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "See original" }));
+    expect(screen.getByText("Hola a todos")).toBeTruthy();
+    expect(screen.queryByText("Bonjour à tous")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "See translation" }));
+    expect(screen.getByText("Bonjour à tous")).toBeTruthy();
+  });
+
+  it("says it is translating until the translation comes", async () => {
+    let release: () => void = () => undefined;
+    vi.mocked(fetch).mockImplementation(
+      (input) =>
+        new Promise((done) => {
+          const respond = () =>
+            done(
+              new Response(
+                JSON.stringify(
+                  String(input).endsWith("/translations")
+                    ? { success: true, data: { translations: [{ messageId: ID1, text: "Bonjour" }], limited: false } }
+                    : { success: true, data: {} },
+                ),
+                { status: 200 },
+              ),
+            );
+          if (String(input).endsWith("/translations")) release = respond;
+          else respond();
+        }),
+    );
+    render(<ChatArea {...baseProps} canTranslate autoTranslate={toFrench} messages={[message({ id: ID1, text: "Hola" })]} />);
+
+    expect(await screen.findByText("Translating…")).toBeTruthy();
+    expect(screen.getByText("Hola")).toBeTruthy();
+
+    await act(async () => release());
+    expect(await screen.findByText("Bonjour")).toBeTruthy();
+    expect(screen.queryByText("Translating…")).toBeNull();
+  });
+
+  it("leaves my own messages, and ones already in my language, as they are", async () => {
+    translate({ [ID2]: "Salut" });
+    render(
+      <ChatArea
+        {...baseProps}
+        canTranslate
+        autoTranslate={toFrench}
+        messages={[message({ id: ID1, sender: "me", senderId: "me", text: "Hola" }), message({ id: ID2, text: "Salut" })]}
+      />,
+    );
+
+    await waitFor(() => expect(batchCalls()).toHaveLength(1));
+    expect(JSON.parse(String(batchCalls()[0][1]?.body)).messageIds).toEqual([ID2]);
+    await waitFor(() => expect(screen.queryByText("Translating…")).toBeNull());
+    expect(screen.getByText("Hola")).toBeTruthy();
+    expect(screen.getByText("Salut")).toBeTruthy();
+    expect(screen.queryByText(/Translated/)).toBeNull();
+  });
+
+  it("does nothing while auto-translate is off", async () => {
+    render(<ChatArea {...baseProps} canTranslate messages={[message({ id: ID1, text: "Hola" })]} />);
+
+    await act(async () => {});
+    expect(batchCalls()).toHaveLength(0);
+    expect(screen.getByText("Hola")).toBeTruthy();
   });
 });
 
@@ -500,5 +662,24 @@ describe("ChatArea: scheduled messages", () => {
 
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Later" } });
     expect(screen.getByRole("button", { name: "Schedule message" })).toBeTruthy();
+  });
+});
+
+describe("ChatArea: drafts", () => {
+  it("still has what I was typing when I come back to the chat", () => {
+    window.localStorage.clear();
+    const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+
+    const first = render(<ChatArea {...baseProps} messages={[]} />);
+    fireEvent.change(box(), { target: { value: "half a sent" } });
+    first.unmount();
+
+    const other = render(<ChatArea {...baseProps} conversationId="c2" messages={[]} />);
+    expect(box().value).toBe("");
+    other.unmount();
+
+    render(<ChatArea {...baseProps} messages={[]} />);
+    expect(box().value).toBe("half a sent");
+    window.localStorage.clear();
   });
 });

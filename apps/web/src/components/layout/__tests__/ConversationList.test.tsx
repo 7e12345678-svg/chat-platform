@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { clearDrafts, saveDraft } from "@/lib/chat/drafts";
+
 import { ConversationList } from "../ConversationList";
 
 const empty = { mutedUntil: null, archivedAt: null, pinnedAt: null, folderId: null };
@@ -149,5 +151,50 @@ describe("ConversationList without chats", () => {
 
     renderEmpty({ companion: { ready: true, onOpen: vi.fn() }, isLoading: true });
     expect(companion()).toBeNull();
+  });
+});
+
+describe("ConversationList: drafts", () => {
+  afterEach(clearDrafts);
+
+  const list = (props: Partial<React.ComponentProps<typeof ConversationList>> = {}) => (
+    <ConversationList
+      conversations={conversations}
+      selectedConversationId=""
+      onSelectConversation={() => undefined}
+      unreadCounts={{}}
+      lastMessagePreviewByConversation={{ a: "last message" }}
+      lastMessageTimeByConversation={{}}
+      {...props}
+    />
+  );
+
+  it("shows unsent text instead of the last message", () => {
+    saveDraft("a", "see you at");
+    render(list());
+
+    expect(screen.getByText("Draft:")).toBeTruthy();
+    expect(screen.getByText(/see you at/)).toBeTruthy();
+    expect(screen.queryByText("last message")).toBeNull();
+  });
+
+  it("shows for the chat I just left on a phone (still selected, not on screen)", () => {
+    saveDraft("a", "see you at");
+    render(list({ selectedConversationId: "a", isChatOnScreen: false }));
+
+    expect(screen.getByText("Draft:")).toBeTruthy();
+  });
+
+  it("not for the open chat, a chat with unread messages, or while someone types", () => {
+    saveDraft("a", "see you at");
+    const { rerender } = render(list({ selectedConversationId: "a" }));
+    expect(screen.getByText("last message")).toBeTruthy();
+
+    rerender(list({ unreadCounts: { a: 1 } }));
+    expect(screen.getByText("last message")).toBeTruthy();
+
+    rerender(list({ conversations: [{ ...conversations[0], typing: true }] }));
+    expect(screen.queryByText("Draft:")).toBeNull();
+    expect(screen.getByText("typing...")).toBeTruthy();
   });
 });

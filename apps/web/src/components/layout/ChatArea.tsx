@@ -36,7 +36,9 @@ import { PollCard } from "@/components/chat/PollCard";
 import { withMyReactions, type MyReaction, type ReactionSummary } from "@/lib/chat/reactions-shared";
 import { subscribeToReactions } from "@/lib/chat/realtime";
 import { t, tn } from "@/lib/i18n";
-import { requestTranslation } from "@/lib/chat/translate-client";
+import { rememberTranslateLanguage, requestTranslation, translateMenuLanguages } from "@/lib/chat/translate-client";
+import { LANGUAGE_LABELS, type AutoTranslate, type TranslateLanguage } from "@/lib/chat/translate-shared";
+import { useAutoTranslations, type AutoTranslation } from "@/lib/chat/useAutoTranslate";
 import { useScheduledMessages } from "@/lib/chat/useScheduledMessages";
 import { ScheduledMessagesBar } from "@/components/chat/ScheduledMessagesBar";
 
@@ -132,11 +134,11 @@ export interface UserPresence {
   lastSeenAt?: number;
 }
 
-/** "Translate" on a message: `source` is the text it was asked for. */
+/** "Translate" on a message: `source` is the text it was asked for, `to` the language. */
 type MessageTranslation =
-  | { state: "loading"; source: string }
-  | { state: "shown" | "hidden"; source: string; text: string }
-  | { state: "error"; source: string; message: string };
+  | { state: "loading"; source: string; to: TranslateLanguage }
+  | { state: "shown" | "hidden"; source: string; to: TranslateLanguage; text: string }
+  | { state: "error"; source: string; to: TranslateLanguage; message: string };
 
 /**
  * Props ដែលទទួលបានពីទំព័រមេ។
@@ -232,8 +234,10 @@ export interface ChatAreaProps {
   starredMessageIds?: Set<string>;
   onStarMessage?: (messageId: string, starred: boolean) => void;
   onReportMessage?: (message: Message) => void;
-  /** Offer "Translate" (Khmer ↔ English) on text messages. */
+  /** Offer "Translate" (into the five languages) on text messages. */
   canTranslate?: boolean;
+  /** My auto-translate for this chat: the others' messages show in `to`. */
+  autoTranslate?: AutoTranslate | null;
   /** Text can be scheduled to send later (not in the AI chat). */
   canSchedule?: boolean;
 
@@ -363,9 +367,41 @@ function TranslationNote({ translation, isMine }: { translation: MessageTranslat
 
   return (
     <div className={`mt-1.5 border-t pt-1.5 ${isMine ? "border-white/25" : "border-(--border)"}`}>
-      <p className={`mb-0.5 text-[11px] font-medium ${muted}`}>{t("Translation")}</p>
+      <p className={`mb-0.5 text-[11px] font-medium ${muted}`}>
+        <span>{t("Translation")}</span> · {LANGUAGE_LABELS[translation.to]}
+      </p>
       <p className="whitespace-pre-wrap break-words text-sm leading-5">{translation.text}</p>
     </div>
+  );
+}
+
+/** Under an auto-translated message: that it is one, and the way to the original. */
+function AutoTranslationLine({
+  translation,
+  showingOriginal,
+  onToggle,
+  isMine,
+}: {
+  translation: AutoTranslation | null;
+  showingOriginal: boolean;
+  onToggle: () => void;
+  isMine: boolean;
+}) {
+  if (!translation) return null;
+
+  const muted = isMine ? "text-white/70" : "text-(--text-muted)";
+
+  if (translation.state === "translating") {
+    return <p className={`mt-1 text-[11px] italic ${muted}`}>{t("Translating…")}</p>;
+  }
+
+  return (
+    <p className={`mt-1 text-[11px] ${muted}`}>
+      {!showingOriginal && <>{t("Translated")} · </>}
+      <button type="button" onClick={onToggle} className="font-medium underline-offset-2 hover:underline">
+        {showingOriginal ? t("See translation") : t("See original")}
+      </button>
+    </p>
   );
 }
 
@@ -531,6 +567,7 @@ export function ChatArea({
   onStarMessage,
   onReportMessage,
   canTranslate = false,
+  autoTranslate = null,
   canSchedule = false,
   onOpenImage,
   onOpenPost,
@@ -685,6 +722,11 @@ const handleSaveEdit = () => {
    * ========================================================== */
 
   const [translations, setTranslations] = useState<Record<string, MessageTranslation>>({});
+  // The ⋯ menu lists the languages to translate this message into.
+  const [translateMenuFor, setTranslateMenuFor] = useState<string | null>(null);
+  // Auto-translated messages I switched back to the original.
+  const [originalShown, setOriginalShown] = useState<Set<string>>(() => new Set());
+  const autoTranslationOf = useAutoTranslations(conversationId, messages, autoTranslate);
   const scheduled = useScheduledMessages(conversationId, canSchedule);
 
   const translationOf = (message: Message): MessageTranslation | null => {
@@ -692,32 +734,51 @@ const handleSaveEdit = () => {
     return translation && translation.source === message.text ? translation : null;
   };
 
-  const handleTranslate = (message: Message) => {
+  const handleHideTranslation = (message: Message) => {
     const current = translationOf(message);
     setActiveMessageId(null);
 
+    if (current?.state === "shown") {
+      setTranslations((all) => ({ ...all, [message.id]: { ...current, state: "hidden" } }));
+    }
+  };
+
+  const handleTranslate = (message: Message, to: TranslateLanguage) => {
+    const current = translationOf(message);
+    setActiveMessageId(null);
+    setTranslateMenuFor(null);
+    rememberTranslateLanguage(to);
+
     if (current?.state === "loading") return;
 
-    if (current?.state === "shown" || current?.state === "hidden") {
-      setTranslations((all) => ({
-        ...all,
-        [message.id]: { ...current, state: current.state === "shown" ? "hidden" : "shown" },
-      }));
+    // Already have it in this language: show it again without asking.
+    if ((current?.state === "shown" || current?.state === "hidden") && current.to === to) {
+      setTranslations((all) => ({ ...all, [message.id]: { ...current, state: "shown" } }));
       return;
     }
 
     const source = message.text;
-    setTranslations((all) => ({ ...all, [message.id]: { state: "loading", source } }));
+    setTranslations((all) => ({ ...all, [message.id]: { state: "loading", source, to } }));
 
-    void requestTranslation(conversationId, message.id).then((result) => {
+    void requestTranslation(conversationId, message.id, to).then((result) => {
       setTranslations((all) => ({
         ...all,
         [message.id]: result.ok
-          ? { state: "shown", source, text: result.text }
-          : { state: "error", source, message: result.message },
+          ? { state: "shown", source, to, text: result.text }
+          : { state: "error", source, to, message: result.message },
       }));
     });
   };
+
+  const toggleOriginal = (messageId: string) =>
+    setOriginalShown((shown) => {
+      const next = new Set(shown);
+
+      if (next.has(messageId)) next.delete(messageId);
+      else next.add(messageId);
+
+      return next;
+    });
 
   /* ==========================================================
  * ស្ថានភាពកែសម្រួលសារ
@@ -759,6 +820,7 @@ const [menuLayout, setMenuLayout] = useState<{
 
 const toggleMessageMenu = (messageId: string, button: HTMLElement) => {
   setReactionMessageId(null);
+  setTranslateMenuFor(null);
 
   if (activeMessageId === messageId) {
     setActiveMessageId(null);
@@ -2192,17 +2254,25 @@ useEffect(() => {
       const sharedPostId = url ? postIdFromLink(url, window.location.origin) : null;
       // A shared post on its own shows only the card, not the link.
       const textIsLink = sharedPostId !== null && message.text.trim() === url;
+      const autoTranslation = textIsLink ? null : autoTranslationOf(message);
+      const showingOriginal = originalShown.has(message.id);
 
       return (
         <>
           {!textIsLink && (
             <MessageText
-              text={message.text}
+              text={autoTranslation?.state === "translated" && !showingOriginal ? autoTranslation.text : message.text}
               isMine={isMine}
               knownUsernames={knownUsernames}
               myUsername={currentUsername}
             />
           )}
+          <AutoTranslationLine
+            translation={autoTranslation}
+            showingOriginal={showingOriginal}
+            onToggle={() => toggleOriginal(message.id)}
+            isMine={isMine}
+          />
           <TranslationNote translation={translationOf(message)} isMine={isMine} />
           {sharedPostId ? (
             <SharedPostCard postId={sharedPostId} isMine={isMine} onOpen={onOpenPost} />
@@ -2428,6 +2498,31 @@ useEffect(() => {
       ].join(" ")}
       style={{ maxHeight: menuLayout.maxHeight }}
     >
+      {translateMenuFor === message.id ? (
+        <>
+          <button
+            type="button"
+            onClick={() => setTranslateMenuFor(null)}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-(--text-secondary) transition-colors hover:bg-(--surface-hover)"
+          >
+            <ArrowLeft aria-hidden="true" size={15} />
+            <span>{t("Translate into")}</span>
+          </button>
+
+          {translateMenuLanguages().map((language) => (
+            <button
+              key={language}
+              type="button"
+              lang={language}
+              onClick={() => handleTranslate(message, language)}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
+            >
+              {LANGUAGE_LABELS[language]}
+            </button>
+          ))}
+        </>
+      ) : (
+      <>
 
       {/* ========================================================
        * REPLY
@@ -2627,7 +2722,9 @@ useEffect(() => {
       {canTranslate && message.text.trim() && !message.deleted && !message.poll && !message.callInfo && !message.location && (
         <button
           type="button"
-          onClick={() => handleTranslate(message)}
+          onClick={() =>
+            translationOf(message)?.state === "shown" ? handleHideTranslation(message) : setTranslateMenuFor(message.id)
+          }
           className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs text-(--text-primary) transition-colors hover:bg-(--surface-hover)"
         >
           <Languages aria-hidden="true" size={15} />
@@ -2673,6 +2770,8 @@ useEffect(() => {
         </span>
       </button>
 
+      </>
+      )}
     </div>
   )}
 
@@ -2945,6 +3044,7 @@ useEffect(() => {
 )}
 
       <MessageComposer
+  draftKey={conversationId}
   onSendMessage={handleComposerSendMessage}
   onTypingChange={onTypingChange}
   onSelectFile={onSelectFile}
