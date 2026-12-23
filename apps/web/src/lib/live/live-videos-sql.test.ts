@@ -26,7 +26,10 @@ beforeAll(async () => {
   await db.exec(`
     create role anon; create role authenticated; create role service_role bypassrls;
     grant usage on schema public to anon, authenticated, service_role;
-    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    -- Like the real project: new tables reach signed-in people and visitors
+    -- by default (the migration must close them), but not the server's role
+    -- (the migration must grant it).
+    alter default privileges in schema public grant all on tables to anon, authenticated;
     create schema auth;
     grant usage on schema auth to anon, authenticated, service_role;
     create table auth.users (id uuid primary key);
@@ -174,5 +177,31 @@ describe("live videos tables", () => {
     );
 
     expect(rows).toEqual([{ tablename: "live_comments" }]);
+  });
+
+  it("lets the server (service role) read and write every table", async () => {
+    await db.exec("set role service_role");
+
+    try {
+      const liveId = await startLive();
+      await db.query("update public.lives set title = 'Hello' where id = $1", [liveId]);
+      await db.query(
+        "insert into public.live_viewers (live_id, user_id) values ($1, $2) on conflict (live_id, user_id) do update set last_seen_at = now()",
+        [liveId, VIEWER],
+      );
+      await db.query("update public.live_viewers set sfu_mids = '{0,1}' where live_id = $1", [liveId]);
+      await comment(liveId, "Hi");
+
+      const { rows } = await db.query(
+        "select (select count(*)::int from public.live_viewers) as viewers, (select count(*)::int from public.live_comments) as comments",
+      );
+      expect(rows).toEqual([{ viewers: 1, comments: 1 }]);
+
+      await db.query("delete from public.live_comments where live_id = $1", [liveId]);
+      await db.query("delete from public.live_viewers where live_id = $1", [liveId]);
+      await db.query("delete from public.lives where id = $1", [liveId]);
+    } finally {
+      await db.exec("reset role");
+    }
   });
 });

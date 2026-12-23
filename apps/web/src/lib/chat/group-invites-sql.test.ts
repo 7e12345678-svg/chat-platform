@@ -24,7 +24,10 @@ beforeAll(async () => {
   await db.exec(`
     create role anon; create role authenticated; create role service_role bypassrls;
     grant usage on schema public to anon, authenticated, service_role;
-    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    -- Like the real project: new tables reach signed-in people and visitors
+    -- by default (the migration must close them), but not the server's role
+    -- (the migration must grant it).
+    alter default privileges in schema public grant all on tables to anon, authenticated;
     create schema auth;
     create table auth.users (id uuid primary key);
     create table public.conversations (id text primary key, kind text);
@@ -80,5 +83,17 @@ describe("group_invites", () => {
       await expect(insert("other", "Zz9_-Zz9_-Zz9_-y")).rejects.toThrow(/permission denied/);
       await db.exec("reset role");
     }
+  });
+
+  it("lets the server (service role) read, add, change and remove links", async () => {
+    await db.exec("set role service_role");
+
+    await insert("team", CODE);
+    await db.query("update public.group_invites set code = $1 where conversation_id = 'team'", ["Zz9_-Zz9_-Zz9_-y"]);
+    const { rows } = await db.query("select code from public.group_invites");
+    expect(rows).toEqual([{ code: "Zz9_-Zz9_-Zz9_-y" }]);
+    await db.query("delete from public.group_invites where conversation_id = 'team'");
+
+    await db.exec("reset role");
   });
 });

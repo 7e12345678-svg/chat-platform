@@ -124,6 +124,8 @@ revoke all on public.lives from public, anon, authenticated;
 revoke all on public.live_viewers from public, anon, authenticated;
 revoke all on public.live_comments from public, anon, authenticated;
 grant select on public.live_comments to authenticated;
+-- New tables don't reach the server's role by themselves: grant it.
+grant select, insert, update, delete on public.lives, public.live_viewers, public.live_comments to service_role;
 
 drop policy if exists "Host and viewers read live comments" on public.live_comments;
 create policy "Host and viewers read live comments" on public.live_comments
