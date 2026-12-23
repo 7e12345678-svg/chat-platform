@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { MonitorSmartphone, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 
 import { SocialLogin } from "@/components/auth/SocialLogin";
+import { rememberInviteFromAddress } from "@/lib/chat/invite-pending";
 
 export default function SignupPage() {
   const [displayName, setDisplayName] = useState("");
@@ -18,6 +19,11 @@ export default function SignupPage() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  // A group invite link opened while signed out: join after signing up.
+  useEffect(() => {
+    rememberInviteFromAddress();
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

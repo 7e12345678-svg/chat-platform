@@ -49,6 +49,10 @@ export const RATE_LIMITS = {
   companionStart: { limit: 5, windowMs: 24 * 60 * 60_000 },
   /** Translating a message: each one is a Claude request. */
   translate: { limit: 60, windowMs: 60 * 60_000 },
+  /** A group owner making a new invite link. */
+  inviteLink: { limit: 20, windowMs: 60 * 60_000 },
+  /** Opening or using invite links: guarded against guessing codes. */
+  inviteJoin: { limit: 30, windowMs: 60 * 60_000 },
 } satisfies Record<string, RateLimitRule>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, ChevronRight, FileText, Film, Flag, Mic, Music, Palette, Pencil, UserCheck } from "lucide-react";
+import { ArrowLeft, ChevronRight, FileText, Film, Flag, Link2, Mic, Music, Palette, Pencil, UserCheck } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import type { MessageFile, UserPresence } from "@/components/layout/ChatArea";
@@ -77,6 +77,9 @@ export interface RightPanelProps {
 
   /** Open the chat's theme picker (shared by everyone in it). */
   onOpenTheme?: () => void;
+
+  /** Groups: open the invite link and its QR code. */
+  onOpenInviteLink?: () => void;
 }
 
 /** "Theme": the look everyone in this chat sees. */
@@ -456,6 +459,7 @@ function GroupInfo({
   media,
   onOpenImage,
   onOpenTheme,
+  onOpenInviteLink,
 }: RightPanelProps & { conversation: RightPanelConversation }) {
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(conversation.name);
@@ -574,6 +578,22 @@ function GroupInfo({
       </section>
 
       <ThemeRow onOpenTheme={onOpenTheme} />
+
+      {onOpenInviteLink && (
+        <section className="border-b border-(--border) p-2">
+          <button
+            type="button"
+            onClick={onOpenInviteLink}
+            className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-(--surface-hover)"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-(--primary)/15 text-(--primary)">
+              <Link2 aria-hidden="true" size={16} />
+            </span>
+            <span className="flex-1 font-medium">{t("Invite link")}</span>
+            <ChevronRight aria-hidden="true" size={16} className="text-(--text-muted)" />
+          </button>
+        </section>
+      )}
 
       {/* MEMBERS */}
       <section className="p-4">

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { LockKeyhole, MonitorSmartphone, RefreshCw, ShieldCheck, Zap } from "lucide-react";
 
+import { rememberInviteFromAddress } from "@/lib/chat/invite-pending";
 import { clearOfflineData } from "@/lib/offline";
 
 import { SocialLogin } from "@/components/auth/SocialLogin";
@@ -24,6 +25,8 @@ export default function LoginPage() {
   // Signed out: no one else's chats stay saved for offline use.
   useEffect(() => {
     void clearOfflineData();
+    // A group invite link opened while signed out: join after signing in.
+    rememberInviteFromAddress();
   }, []);
 
   // /auth/login?mfa=1: signed in already, the 2FA code is next.

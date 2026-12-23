@@ -62,7 +62,9 @@ export async function proxy(request: NextRequest) {
     if (aal !== "aal2") {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = "/auth/login";
-      loginUrl.search = "?mfa=1";
+      // Keep a group invite link (?join=) for after the code.
+      const join = request.nextUrl.searchParams.get("join");
+      loginUrl.search = join ? `?mfa=1&join=${encodeURIComponent(join)}` : "?mfa=1";
 
       return NextResponse.redirect(loginUrl);
     }

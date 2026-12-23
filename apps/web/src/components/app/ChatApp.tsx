@@ -47,6 +47,9 @@ import {
 import { isCompanion } from "@/lib/companion/shared";
 import type { ChatTheme } from "@/lib/chat/chat-themes";
 import { ThemeSheet, type ThemeChoice } from "@/components/chat/ThemeSheet";
+import { InviteLinkDialog } from "@/components/chat/InviteLinkDialog";
+import { JoinGroupDialog } from "@/components/chat/JoinGroupDialog";
+import { takeInviteCode } from "@/lib/chat/invite-pending";
 import { getLocale, t, tn } from "@/lib/i18n";
 import { watchSystemTheme } from "@/lib/theme";
 import type { CreateStoryDialogProps } from "@/components/stories/CreateStoryDialog";
@@ -333,6 +336,17 @@ const takeRequestedFeedRoute = (): FeedRoute | null => {
   return requestedFeedRoute;
 };
 
+let requestedInviteCode: string | null | undefined;
+
+/** A group invite link (/?join=, or remembered at login), read once per page load. */
+const takeRequestedInviteCode = (): string | null => {
+  if (requestedInviteCode === undefined) {
+    requestedInviteCode = typeof window === "undefined" ? null : takeInviteCode();
+  }
+
+  return requestedInviteCode;
+};
+
 /** Preview text for a notification. */
 const describeForNotification = (message: Message): string =>
   describeMessageForPreview(message) ||
@@ -428,6 +442,12 @@ export default function ChatApp() {
 
   /** The chat whose theme picker is open. */
   const [themeSheetFor, setThemeSheetFor] = useState<ConversationId | null>(null);
+
+  /** The group whose invite link (and QR code) is open. */
+  const [inviteDialogFor, setInviteDialogFor] = useState<ConversationId | null>(null);
+
+  /** An invite link to answer: join the group or not. */
+  const [joinCode, setJoinCode] = useState<string | null>(takeRequestedInviteCode);
 
   // Phones show the list or the chat, never both.
   const isDesktop = useIsDesktop();
@@ -3997,6 +4017,7 @@ const handleRetryMessage = (localId: string) => {
                 ? () => setThemeSheetFor(selectedConversationId)
                 : undefined
             }
+            onOpenInviteLink={() => setInviteDialogFor(selectedConversationId)}
             relationship={
               activeOtherUser
                 ? getRelationship(friendsOverview, activeOtherUser.id)
@@ -4355,6 +4376,26 @@ const handleRetryMessage = (localId: string) => {
         >
           {t(toast)}
         </div>
+      )}
+
+      {inviteDialogFor !== null && inviteDialogFor === selectedConversationId && activeConversation && (
+        <InviteLinkDialog
+          key={inviteDialogFor}
+          conversationId={inviteDialogFor}
+          groupName={activeConversation.name}
+          onClose={() => setInviteDialogFor(null)}
+        />
+      )}
+
+      {joinCode !== null && (
+        <JoinGroupDialog
+          code={joinCode}
+          onClose={() => setJoinCode(null)}
+          onOpenChat={(conversationId) => {
+            setJoinCode(null);
+            void refreshEverything().then(() => handleSelectConversation(conversationId));
+          }}
+        />
       )}
 
       {themeSheetFor !== null && themeSheetFor === selectedConversationId && (
