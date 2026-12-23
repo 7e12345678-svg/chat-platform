@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { loadActivity } from "@/lib/activity";
 import { requireUser } from "@/lib/auth/requireUser";
+import { sendDueMessages } from "@/lib/chat/scheduled";
 import { notifyDuePosts } from "@/lib/post-publishing";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
@@ -23,8 +24,9 @@ export async function GET() {
   try {
     const supabase = createSupabaseAdminClient();
     // Polled every minute by open apps: a good moment to send the
-    // mentions of scheduled posts that just went out.
-    await notifyDuePosts(supabase);
+    // mentions of scheduled posts that just went out, and the
+    // scheduled messages whose time has come.
+    await Promise.all([notifyDuePosts(supabase), sendDueMessages(supabase)]);
 
     return NextResponse.json({ success: true, data: await loadActivity(supabase, user.id) });
   } catch (error) {

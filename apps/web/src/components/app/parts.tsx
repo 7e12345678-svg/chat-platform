@@ -87,6 +87,11 @@ export const LocationDialog = lazyPart(
   closes,
 );
 
+export const ScheduleDialog = lazyPart(
+  () => import("@/components/chat/ScheduleDialog").then((module) => module.ScheduleDialog),
+  closes,
+);
+
 export const ProfileSettingsDialog = lazyPart(
   () => import("@/components/profile/ProfileSettingsDialog").then((module) => module.ProfileSettingsDialog),
   closes,
@@ -140,6 +145,7 @@ const OTHERS = [
   ForwardDialog,
   LocationDialog,
   PollDialog,
+  ScheduleDialog,
   StatusDialog,
   FoldersDialog,
   MessageListDialog,

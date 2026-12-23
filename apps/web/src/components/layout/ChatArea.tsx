@@ -37,6 +37,8 @@ import { withMyReactions, type MyReaction, type ReactionSummary } from "@/lib/ch
 import { subscribeToReactions } from "@/lib/chat/realtime";
 import { t, tn } from "@/lib/i18n";
 import { requestTranslation } from "@/lib/chat/translate-client";
+import { useScheduledMessages } from "@/lib/chat/useScheduledMessages";
+import { ScheduledMessagesBar } from "@/components/chat/ScheduledMessagesBar";
 
 /* ============================================================
    TYPES
@@ -232,6 +234,8 @@ export interface ChatAreaProps {
   onReportMessage?: (message: Message) => void;
   /** Offer "Translate" (Khmer ↔ English) on text messages. */
   canTranslate?: boolean;
+  /** Text can be scheduled to send later (not in the AI chat). */
+  canSchedule?: boolean;
 
   isTyping?: boolean;
   onBack?: () => void;
@@ -527,6 +531,7 @@ export function ChatArea({
   onStarMessage,
   onReportMessage,
   canTranslate = false,
+  canSchedule = false,
   onOpenImage,
   onOpenPost,
   onSendSticker,
@@ -680,6 +685,7 @@ const handleSaveEdit = () => {
    * ========================================================== */
 
   const [translations, setTranslations] = useState<Record<string, MessageTranslation>>({});
+  const scheduled = useScheduledMessages(conversationId, canSchedule);
 
   const translationOf = (message: Message): MessageTranslation | null => {
     const translation = translations[message.id];
@@ -2879,6 +2885,8 @@ useEffect(() => {
 
       </div>
 
+      <ScheduledMessagesBar items={scheduled.items} onSendNow={scheduled.sendNow} onCancel={scheduled.cancel} />
+
       {/* ============================================================
  * ការមើលជាមុននៃការឆ្លើយតប
  * ============================================================ */}
@@ -2950,6 +2958,7 @@ useEffect(() => {
   onSendLocation={onSendLocation}
   canAttach={canAttach}
   onCreatePoll={isGroup ? onCreatePoll : undefined}
+  onScheduleMessage={canSchedule ? scheduled.schedule : undefined}
 />
 
 {/* ============================================================

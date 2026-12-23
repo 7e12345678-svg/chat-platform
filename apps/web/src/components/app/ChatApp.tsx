@@ -3904,6 +3904,8 @@ const handleRetryMessage = (localId: string) => {
     },
     // Translation uses the same Claude as the AI chat.
     canTranslate: companionReady === true,
+    // The AI answers right away: nothing to schedule.
+    canSchedule: !isActiveCompanion,
     onReportMessage: (message: Message) =>
       setReportTarget({
         messageId: message.id,

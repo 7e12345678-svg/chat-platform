@@ -463,3 +463,42 @@ describe("ChatArea: translate a message", () => {
     expect(screen.queryByText("Hello")).toBeNull();
   });
 });
+
+describe("ChatArea: scheduled messages", () => {
+  const scheduledCalls = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).includes("/scheduled"));
+
+  it("isn't offered where scheduling is off (the AI chat)", async () => {
+    render(<ChatArea {...baseProps} messages={[]} />);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Later" } });
+
+    expect(screen.queryByRole("button", { name: "Schedule message" })).toBeNull();
+    await act(async () => {});
+    expect(scheduledCalls()).toHaveLength(0);
+  });
+
+  it("lists my waiting messages above the box, and schedules from the box", async () => {
+    vi.mocked(fetch).mockImplementation((input) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            String(input) === "/api/conversations/c1/scheduled"
+              ? {
+                  success: true,
+                  data: [{ id: "s1", text: "Good morning!", sendAt: "2027-01-02T02:00:00.000Z", createdAt: "2026-12-22T10:00:00.000Z" }],
+                }
+              : { success: true, data: {} },
+          ),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    render(<ChatArea {...baseProps} canSchedule messages={[]} />);
+
+    expect(await screen.findByRole("button", { name: /1 scheduled message/ })).toBeTruthy();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Later" } });
+    expect(screen.getByRole("button", { name: "Schedule message" })).toBeTruthy();
+  });
+});

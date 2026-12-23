@@ -53,6 +53,8 @@ export const RATE_LIMITS = {
   inviteLink: { limit: 20, windowMs: 60 * 60_000 },
   /** Opening or using invite links: guarded against guessing codes. */
   inviteJoin: { limit: 30, windowMs: 60 * 60_000 },
+  /** Scheduling a message for later, or sending or cancelling one. */
+  scheduleMessage: { limit: 60, windowMs: 60 * 60_000 },
 } satisfies Record<string, RateLimitRule>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;
