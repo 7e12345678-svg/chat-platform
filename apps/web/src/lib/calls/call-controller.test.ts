@@ -278,6 +278,69 @@ describe("CallController: in call", () => {
   });
 });
 
+describe("CallController: signed in on several devices", () => {
+  /** What my other device sent, as the server passes it on to me. */
+  const elsewhere = (kind: "answer" | "decline") => signal({ from_user_id: ME, kind, payload: null });
+
+  const talking = async () => {
+    const call = setup();
+    await call.controller.start("c1", DARA, false);
+    const callId = call.state().callId!;
+    await call.controller.handleSignal(signal({ call_id: callId, kind: "answer", payload: { sdp: "answer" } }));
+    call.peers[0].connect();
+    return { ...call, callId };
+  };
+
+  it("keeps talking when their other device declines late", async () => {
+    const { controller, state, callId } = await talking();
+
+    await controller.handleSignal(signal({ call_id: callId, kind: "decline", payload: null }));
+
+    expect(state().phase).toBe("active");
+  });
+
+  it.each(["answer", "decline"] as const)("stops ringing after my other device sent: %s", async (kind) => {
+    const { controller, sent, state } = setup();
+    await controller.handleSignal(signal({}));
+
+    await controller.handleSignal(elsewhere(kind));
+
+    expect(state().phase).toBe("idle");
+    expect(sent).toEqual([]);
+  });
+
+  it("isn't stopped by its own answer coming back", async () => {
+    const { controller, state } = setup();
+    await controller.handleSignal(signal({}));
+    await controller.accept();
+
+    await controller.handleSignal(elsewhere("answer"));
+
+    expect(state().phase).toBe("connecting");
+  });
+
+  it("lets my phone ring on when I close a tab that rings too", async () => {
+    const { controller, sent } = setup();
+    await controller.handleSignal(signal({}));
+    const beacon = vi.fn();
+
+    controller.endForUnload(beacon);
+    controller.dispose();
+
+    expect(beacon).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+  });
+
+  it("still ends a call when its own tab closes", async () => {
+    const { controller, callId } = await talking();
+    const beacon = vi.fn();
+
+    controller.endForUnload(beacon);
+
+    expect(beacon).toHaveBeenCalledWith(expect.objectContaining({ kind: "end", callId }));
+  });
+});
+
 describe("CallController: relay servers (TURN)", () => {
   const RELAY = [{ urls: ["turn:turn.cloudflare.com:3478?transport=udp"], username: "u", credential: "c" }];
 

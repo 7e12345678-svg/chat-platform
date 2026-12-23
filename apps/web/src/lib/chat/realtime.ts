@@ -312,6 +312,8 @@ export interface CallSignalRow {
 export function subscribeToCallSignals(
   userId: string,
   onSignal: (signal: CallSignalRow) => void,
+  /** Listening (again): calls may have begun before. */
+  onReady?: () => void,
 ) {
   const supabase = createSupabaseBrowserClient();
 
@@ -333,6 +335,10 @@ export function subscribeToCallSignals(
   // Calls depend on these signals: make a broken channel visible.
   // (CLOSED is also what unsubscribing on purpose reports.)
   return authorizeAndSubscribe(supabase, channel, (status, error) => {
+    if (status === "SUBSCRIBED") {
+      onReady?.();
+    }
+
     if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "NO_SESSION") {
       console.warn("[call] signalling channel:", status, error ?? "");
     }

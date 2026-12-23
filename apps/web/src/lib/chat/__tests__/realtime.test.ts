@@ -272,6 +272,19 @@ describe("subscribeToCallSignals", () => {
     warn.mockRestore();
   });
 
+  it("tells each time it is listening: calls may have begun before", async () => {
+    const onReady = vi.fn();
+    subscribeToCallSignals("user-1", vi.fn(), onReady);
+    await vi.waitFor(() => expect(subscribeMock).toHaveBeenCalled());
+    const onStatus = subscribeMock.mock.calls[0][0] as (status: string) => void;
+
+    onStatus("SUBSCRIBED");
+    onStatus("CLOSED");
+    onStatus("SUBSCRIBED");
+
+    expect(onReady).toHaveBeenCalledTimes(2);
+  });
+
   it("stays quiet when the channel is ready or closed on purpose (leaving, reload)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const onStatus = await statusCallback();

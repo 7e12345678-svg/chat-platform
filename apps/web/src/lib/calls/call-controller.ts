@@ -8,6 +8,7 @@ import {
   openVideoSlot,
   readMediaState,
 } from "./media";
+import { RING_TIMEOUT_MS } from "./signal-inbox";
 
 /* ============================================================
  * 1:1 VOICE / VIDEO CALLS (WebRTC)
@@ -161,7 +162,7 @@ export interface CallControllerOptions {
   restartRetryMs?: number;
 }
 
-const DEFAULT_RING_TIMEOUT_MS = 45_000;
+const DEFAULT_RING_TIMEOUT_MS = RING_TIMEOUT_MS;
 const DEFAULT_ENDED_DISPLAY_MS = 2_500;
 /** Connection errors stay on screen longer so they can be read. */
 const ERROR_ENDED_DISPLAY_MS = 6_000;
@@ -912,11 +913,14 @@ export class CallController {
     this.sendState();
   }
 
-  /** The page is closing: tell the other side without waiting. */
+  /**
+   * The page is closing: tell the other side without waiting. Not
+   * while it only rings: my phone may be ringing too.
+   */
   endForUnload(sendBeacon: (signal: OutgoingSignal) => void) {
     const { callId, conversationId, peerId, phase } = this.snapshot;
 
-    if (!this.busy || !callId || !conversationId || !peerId) {
+    if (!this.busy || phase === "incoming" || !callId || !conversationId || !peerId) {
       return;
     }
 
@@ -924,7 +928,7 @@ export class CallController {
       conversationId,
       callId,
       toUserId: peerId,
-      kind: phase === "incoming" ? "decline" : "end",
+      kind: "end",
     });
   }
 
@@ -933,11 +937,24 @@ export class CallController {
    * ---------------------------------------------------------- */
 
   async handleSignal(signal: IncomingSignal) {
-    if (this.disposed || signal.from_user_id === this.options.userId) {
+    if (this.disposed) {
       return;
     }
 
     const isCurrent = signal.call_id === this.snapshot.callId;
+
+    if (signal.from_user_id === this.options.userId) {
+      // I answered or declined on another device: stop ringing here.
+      // (On the device I used, it isn't ringing any more.)
+      if (
+        isCurrent &&
+        this.snapshot.phase === "incoming" &&
+        (signal.kind === "answer" || signal.kind === "decline")
+      ) {
+        this.finish(null, false);
+      }
+      return;
+    }
 
     switch (signal.kind) {
       case "offer": {
@@ -1065,7 +1082,9 @@ export class CallController {
         return;
 
       case "decline":
-        if (isCurrent && this.busy) {
+        // Once answered, a "decline" is from another of their devices
+        // that was still ringing.
+        if (isCurrent && this.snapshot.phase === "outgoing") {
           this.finish("Declined", false);
         }
         return;
@@ -1204,8 +1223,8 @@ export class CallController {
   }
 
   dispose() {
-    if (this.busy) {
-      void this.send(this.snapshot.phase === "incoming" ? "decline" : "end");
+    if (this.busy && this.snapshot.phase !== "incoming") {
+      void this.send("end");
     }
 
     this.reset();

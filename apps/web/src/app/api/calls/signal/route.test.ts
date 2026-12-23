@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createFakeSupabase, type FakeQuery } from "@/test/fakeSupabase";
+import { createFakeSupabase, filterValue, type FakeQuery } from "@/test/fakeSupabase";
 
 const mockRequireUser = vi.hoisted(() => vi.fn());
 const mockAdminClient = vi.hoisted(() => vi.fn());
@@ -19,7 +19,7 @@ vi.mock("@/lib/push", () => ({
   sendPushToUsers: vi.fn(),
 }));
 
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const DARA = "22222222-2222-4222-8222-222222222222";
@@ -161,5 +161,100 @@ describe("POST /api/calls/signal", () => {
 
     expect(response.status).toBe(200);
     expect(mockSchedulePush).not.toHaveBeenCalled();
+  });
+
+  const stored = (fake: ReturnType<typeof useDatabase>) =>
+    fake.calls.filter((call) => call.table === "call_signals" && call.operation === "insert").map((call) => call.payload);
+
+  it.each(["answer", "decline"])("tells my other devices to stop ringing: %s", async (kind) => {
+    const fake = useDatabase();
+
+    expect((await signal({ kind, payload: { sdp: "v=0" } })).status).toBe(200);
+
+    // Both in one insert; my own copy doesn't need the media details.
+    expect(stored(fake)).toEqual([
+      [
+        expect.objectContaining({ from_user_id: ME, to_user_id: DARA, kind, payload: { sdp: "v=0" } }),
+        expect.objectContaining({ from_user_id: ME, to_user_id: ME, kind, payload: null }),
+      ],
+    ]);
+  });
+
+  it("doesn't do so in a group call, which rings nobody", async () => {
+    const fake = useDatabase({ kind: "group", inCall: true });
+    await signal({ kind: "answer", payload: { sdp: "v=0", group: true } });
+
+    expect(stored(fake)).toEqual([expect.objectContaining({ to_user_id: DARA })]);
+  });
+});
+
+describe("GET /api/calls/signal: is somebody calling me right now?", () => {
+  const row = (id: string, kind: string, payload: unknown = null) => ({
+    id,
+    conversation_id: "c1",
+    call_id: CALL_ID,
+    from_user_id: DARA,
+    to_user_id: ME,
+    kind,
+    payload,
+    created_at: "2026-12-23T08:00:00.000Z",
+  });
+  const offer = row("s1", "offer", { sdp: "v=0", video: true });
+
+  /** `toMe`: all signals of the call, `mine`: what I answered. */
+  function ringing({ offers = [offer], toMe = [offer], mine = [] }: { offers?: unknown[]; toMe?: unknown[]; mine?: unknown[] }) {
+    const fake = createFakeSupabase((query: FakeQuery) => {
+      if (filterValue(query, "eq", "from_user_id") === ME) return { data: mine, error: null };
+      if (filterValue(query, "eq", "kind") === "offer") return { data: offers, error: null };
+      return { data: toMe, error: null };
+    });
+    mockAdminClient.mockReturnValue(fake.client);
+    return fake;
+  }
+  const ask = async () => (await (await GET()).json()) as { data: { id: string }[] };
+
+  it("returns 401 when not signed in", async () => {
+    mockRequireUser.mockResolvedValueOnce(null);
+    expect((await GET()).status).toBe(401);
+  });
+
+  it("gives the offer and what came after it, oldest first", async () => {
+    const ice = row("s2", "ice", { candidate: { candidate: "x" } });
+    const fake = ringing({ toMe: [offer, ice] });
+
+    expect((await ask()).data.map(({ id }) => id)).toEqual(["s1", "s2"]);
+
+    // Only signals sent to me, and only while it can still ring.
+    expect(filterValue(fake.calls[0], "eq", "to_user_id")).toBe(ME);
+    const since = Date.parse(filterValue(fake.calls[0], "gt", "created_at") as string);
+    expect(Date.now() - since).toBeGreaterThanOrEqual(45_000);
+    expect(Date.now() - since).toBeLessThan(50_000);
+  });
+
+  it("gives nothing when nobody calls", async () => {
+    ringing({ offers: [] });
+    expect((await ask()).data).toEqual([]);
+  });
+
+  it("gives nothing when the caller hung up", async () => {
+    ringing({ toMe: [offer, row("s2", "end")] });
+    expect((await ask()).data).toEqual([]);
+  });
+
+  it("gives nothing when I answered or declined it already", async () => {
+    ringing({ mine: [{ id: "a1" }] });
+    expect((await ask()).data).toEqual([]);
+  });
+
+  it("doesn't take a reconnecting or group call for a new one", async () => {
+    ringing({ offers: [row("s1", "offer", { sdp: "v=0", restart: true }), row("s2", "offer", { sdp: "v=0", group: true })] });
+    expect((await ask()).data).toEqual([]);
+  });
+
+  it("says so when the database fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockAdminClient.mockReturnValue(createFakeSupabase(() => ({ data: null, error: { message: "down" } })).client);
+    expect((await GET()).status).toBe(500);
+    error.mockRestore();
   });
 });

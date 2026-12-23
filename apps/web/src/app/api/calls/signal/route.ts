@@ -4,6 +4,7 @@ import { rateLimitResponse } from "@/lib/rate-limit";
 import { z } from "zod";
 
 import { requireUser } from "@/lib/auth/requireUser";
+import { RING_TIMEOUT_MS } from "@/lib/calls/signal-inbox";
 import { blockMessage, getBlockState } from "@/lib/chat/blocks";
 import { isUuid } from "@/lib/profiles/profile";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
@@ -24,6 +25,89 @@ const SignalSchema = z.object({
 
 function jsonError(message: string, status: number) {
   return NextResponse.json({ success: false, message }, { status });
+}
+
+const SIGNAL_SELECT = "id, conversation_id, call_id, from_user_id, to_user_id, kind, payload, created_at";
+
+/** Clocks and requests take a moment: a little longer than it rings. */
+const RINGING_MS = RING_TIMEOUT_MS + 2_000;
+
+/** A new 1:1 call: not a running one reconnecting, not a group's. */
+function startsCall(payload: unknown): boolean {
+  const { restart, group } = (payload ?? {}) as { restart?: unknown; group?: unknown };
+  return !restart && !group;
+}
+
+/**
+ * ============================================================
+ * GET /api/calls/signal
+ * ============================================================
+ *
+ * Is somebody calling me right now? For an app that wasn't
+ * listening when the call began (opened from the notification).
+ *
+ * data: the signals of the newest call that still rings, oldest
+ * first (its offer and ICE candidates); [] when there is none,
+ * or when it was hung up, answered or declined.
+ */
+export async function GET() {
+  const user = await requireUser();
+
+  if (!user) {
+    return jsonError("Authentication required", 401);
+  }
+
+  const supabase = createSupabaseAdminClient();
+
+  const { data: offers, error } = await supabase
+    .from("call_signals")
+    .select(SIGNAL_SELECT)
+    .eq("to_user_id", user.id)
+    .eq("kind", "offer")
+    .gt("created_at", new Date(Date.now() - RINGING_MS).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(10);
+
+  if (error) {
+    console.error("Failed to look for a ringing call:", error);
+    return jsonError("Failed to load call signals", 500);
+  }
+
+  const offer = ((offers ?? []) as { call_id: string; from_user_id: string; payload: unknown }[]).find((row) =>
+    startsCall(row.payload),
+  );
+
+  if (!offer) {
+    return NextResponse.json({ success: true, data: [] });
+  }
+
+  const [toMe, mine] = await Promise.all([
+    supabase
+      .from("call_signals")
+      .select(SIGNAL_SELECT)
+      .eq("to_user_id", user.id)
+      .eq("call_id", offer.call_id)
+      .order("created_at", { ascending: true })
+      .limit(200),
+    supabase
+      .from("call_signals")
+      .select("id")
+      .eq("to_user_id", offer.from_user_id)
+      .eq("from_user_id", user.id)
+      .eq("call_id", offer.call_id)
+      .in("kind", ["answer", "decline", "busy", "end"])
+      .limit(1),
+  ]);
+
+  if (toMe.error || mine.error) {
+    console.error("Failed to load the ringing call:", toMe.error ?? mine.error);
+    return jsonError("Failed to load call signals", 500);
+  }
+
+  const signals = (toMe.data ?? []) as { kind: string }[];
+  const isOver = (mine.data ?? []).length > 0 || signals.some((signal) => signal.kind === "end");
+
+  return NextResponse.json({ success: true, data: isOver ? [] : signals });
 }
 
 /**
@@ -151,14 +235,20 @@ export async function POST(request: Request) {
    * 3. Store the signal (Realtime delivers it).
    * ---------------------------------------------------------- */
 
-  const { error } = await supabase.from("call_signals").insert({
+  const row = {
     conversation_id: conversationId,
     call_id: callId,
     from_user_id: user.id,
     to_user_id: toUserId,
     kind,
     payload: payload ?? null,
-  });
+  };
+  // Answered or declined: my other devices stop ringing.
+  const settles = !isGroup && (kind === "answer" || kind === "decline");
+
+  const { error } = await supabase
+    .from("call_signals")
+    .insert(settles ? [row, { ...row, to_user_id: user.id, payload: null }] : row);
 
   if (error) {
     console.error("Failed to store call signal:", error);
