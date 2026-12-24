@@ -1,6 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+
+import { RESET_PARAM } from "@/lib/auth/password-reset";
 import { t } from "@/lib/i18n";
 
 export interface AccountSettingsProps {
@@ -149,6 +152,12 @@ export function AccountSettings({ onAccountDeleted }: AccountSettingsProps) {
             onChange={(event) => setCurrentPassword(event.target.value)}
             className={inputClass}
           />
+          <Link
+            href={`/auth/login?${RESET_PARAM}=1`}
+            className="inline-block py-1 text-xs text-(--primary) hover:underline"
+          >
+            {t("Forgot your current password?")}
+          </Link>
           <input
             type="password"
             autoComplete="new-password"
