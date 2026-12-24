@@ -97,7 +97,7 @@ export interface MessageComposerProps {
   /** Send a Tenor GIF. */
   onSendGif?: (url: string) => void;
   /** Send one of my own GIFs. With onSendGif or this, there is a GIF tab. */
-  onSendMyGif?: (gifId: string) => void;
+  onSendMyGif?: (gif: { id: string; url: string }) => void;
   /** Keep a GIF made here (and send it when `send`). Resolves to an error or null. Without it, no GIF maker. */
   onSaveGif?: (gif: Blob, send: boolean) => Promise<string | null>;
   /** Send my current location. Resolves to an error or null. Without it, no button. */

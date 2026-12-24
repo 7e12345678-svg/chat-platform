@@ -76,7 +76,7 @@ describe("ForwardDialog", () => {
   ];
 
   it("filters chats and forwards to one", async () => {
-    const onForward = vi.fn(() => Promise.resolve());
+    const onForward = vi.fn<(chat: string, id: string) => Promise<void>>(() => Promise.resolve());
 
     render(
       <ForwardDialog
@@ -93,8 +93,23 @@ describe("ForwardDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Forward to Team" }));
 
-    await waitFor(() => expect(onForward).toHaveBeenCalledWith("c2"));
+    await waitFor(() => expect(onForward).toHaveBeenCalledWith("c2", expect.stringMatching(/^[0-9a-f-]{36}$/)));
     expect(await screen.findByText("Sent ✓")).toBeTruthy();
+  });
+
+  it("sends the same message on another try, so it can't arrive twice", async () => {
+    const onForward = vi.fn<(chat: string, id: string) => Promise<string | void>>(async () => "Could not forward the message");
+    render(<ForwardDialog open preview="hello" conversations={conversations} onClose={vi.fn()} onForward={onForward} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Forward to Dara" }));
+    await screen.findByText("Retry");
+    fireEvent.click(screen.getByRole("button", { name: "Forward to Dara" }));
+    fireEvent.click(screen.getByRole("button", { name: "Forward to Team" }));
+    await waitFor(() => expect(onForward).toHaveBeenCalledTimes(3));
+
+    const [first, again, other] = onForward.mock.calls.map(([, id]) => id);
+    expect(again).toBe(first);
+    expect(other).not.toBe(first);
   });
 
   it("shows the error and allows retry", async () => {

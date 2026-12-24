@@ -117,8 +117,8 @@ export interface Message {
   /** Reply / reaction to a story. */
   storyRef?: ApiStoryRef;
 
-  /** sending / failed: shown before the server saved it. */
-  status?: "sending" | "failed" | "sent" | "delivered" | "read";
+  /** sending / waiting (for a connection) / failed: shown before the server saved it. */
+  status?: "sending" | "waiting" | "failed" | "sent" | "delivered" | "read";
 
   replyTo?: MessageReply;
   
@@ -193,7 +193,7 @@ export interface ChatAreaProps {
   onSendSticker?: (sticker: string) => void;
   onSendGif?: (url: string) => void;
   /** Send one of my own GIFs. */
-  onSendMyGif?: (gifId: string) => void;
+  onSendMyGif?: (gif: { id: string; url: string }) => void;
   /** Keep a GIF made in the GIF maker (and send it when `send`). */
   onSaveGif?: (gif: Blob, send: boolean) => Promise<string | null>;
   /** Add a GIF someone sent to my own GIFs. */
@@ -1760,6 +1760,8 @@ useEffect(() => {
      * -------------------------------------------------------- */
 
     const isMine = message.sender === "me";
+    // Stickers and GIFs float without a bubble.
+    const isBare = !message.deleted && Boolean(message.sticker || message.gifUrl);
 
     const previousMessage = messages[index - 1];
     const nextMessage = messages[index + 1];
@@ -1854,9 +1856,8 @@ useEffect(() => {
           <div
             className={[
               "min-w-0 transition-all duration-200",
-              !message.deleted && (message.sticker || message.gifUrl)
-                ? // Stickers and GIFs float without a bubble.
-                  "bg-transparent text-(--text-primary)"
+              isBare
+                ? "bg-transparent text-(--text-primary)"
                 : isMine
                   ? "bg-[var(--primary)] px-3.5 py-2.5 text-white shadow-sm hover:-translate-y-px hover:shadow-md"
                   : "border border-[var(--border)] bg-[var(--bubble-other,var(--surface))] px-3.5 py-2.5 text-[var(--bubble-other-text,var(--text-primary))] shadow-sm hover:-translate-y-px hover:shadow-md",
@@ -2344,7 +2345,7 @@ useEffect(() => {
   <div
     className={[
       "mt-1 flex items-center gap-1 text-[10px] leading-4 opacity-80",
-      isMine
+      isMine && !(isBare && isPendingMessage(message))
         ? "text-white/70"
         : "text-[var(--text-muted)]",
     ].join(" ")}
@@ -2356,18 +2357,40 @@ useEffect(() => {
         Only show status for messages sent by the current user.
        ======================================================== */}
     {isMine && message.status === "sending" ? (
-      <span aria-label={t("Sending…")} title={t("Sending…")} className="text-white/60">
+      <span aria-label={t("Sending…")} title={t("Sending…")} className={isBare ? undefined : "text-white/60"}>
         <Clock aria-hidden="true" size={12} className="inline" />
       </span>
-    ) : isMine && message.status === "failed" ? (
-      <button
-        type="button"
-        onClick={() => onRetryMessage?.(message.id)}
-        className="inline-flex items-center gap-1 font-semibold text-red-100 underline-offset-2 hover:underline"
-      >
-        <CircleAlert aria-hidden="true" size={12} />
-        {onRetryMessage ? t("Not sent · Tap to retry") : t("Not sent")}
-      </button>
+    ) : isMine && (message.status === "waiting" || message.status === "failed") ? (
+      <>
+        <button
+          type="button"
+          onClick={() => onRetryMessage?.(message.id)}
+          className={[
+            "inline-flex items-center gap-1 text-left font-semibold underline-offset-2 hover:underline",
+            message.status === "failed" && (isBare ? "text-red-500" : "text-red-100"),
+          ].join(" ")}
+        >
+          {message.status === "failed" ? (
+            <CircleAlert aria-hidden="true" size={12} className="shrink-0" />
+          ) : (
+            <Clock aria-hidden="true" size={12} className="shrink-0" />
+          )}
+          {message.status === "waiting"
+            ? t("Waiting for connection")
+            : onRetryMessage
+              ? t("Not sent · Tap to retry")
+              : t("Not sent")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setDeletingMessageId(message.id)}
+          aria-label={t("Delete message")}
+          title={t("Delete message")}
+          className="-my-2 -mr-2 shrink-0 p-2 opacity-80 hover:opacity-100"
+        >
+          <Trash2 aria-hidden="true" size={13} />
+        </button>
+      </>
     ) : isMine && (
   <span
     aria-label={t("Message {status}", { status: t(message.status ?? "sent") })}

@@ -7,7 +7,7 @@ interface MessageWithDeliveryStatus {
   id: string;
   sender: "me" | "other";
   /** sending / failed: my own message, not saved yet. */
-  status?: DeliveryMessageStatus | "sending" | "failed";
+  status?: DeliveryMessageStatus | "sending" | "waiting" | "failed";
 }
 
 export function getUndeliveredIncomingMessageIds(

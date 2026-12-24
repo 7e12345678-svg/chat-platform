@@ -21,7 +21,7 @@ export interface ForwardDialogProps {
   conversations: ForwardTarget[];
   onClose: () => void;
   /** Resolves with an error message, or nothing on success. */
-  onForward: (conversationId: string) => Promise<string | void>;
+  onForward: (conversationId: string, newMessageId: string) => Promise<string | void>;
   /** Default "Forward message". */
   title?: string;
   /** Default "Forward to {name}" (a t() key with {name}). */
@@ -55,6 +55,8 @@ function ForwardDialogContent({
 }: ForwardDialogProps) {
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<Record<string, RowState>>({});
+  /** The new message's id per chat: "Retry" sends the same one, so it can't arrive twice. */
+  const [ids] = useState(() => new Map<string, string>());
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -76,7 +78,10 @@ function ForwardDialogContent({
   const send = async (conversationId: string) => {
     setRows((current) => ({ ...current, [conversationId]: "sending" }));
 
-    const error = await onForward(conversationId);
+    const id = ids.get(conversationId) ?? crypto.randomUUID();
+    ids.set(conversationId, id);
+
+    const error = await onForward(conversationId, id);
 
     setRows((current) => ({
       ...current,

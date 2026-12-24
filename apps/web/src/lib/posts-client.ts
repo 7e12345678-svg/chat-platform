@@ -42,6 +42,7 @@ export async function apiRequest<T>(url: string, init: RequestInit = {}, fallbac
 /**
  * Upload a file to a Supabase signed upload URL, reporting
  * progress (0–1). Same request as storage-js uploadToSignedUrl.
+ * Rejects with a TypeError when there's no connection, like fetch.
  */
 export function uploadToSignedUrl(
   signedUrl: string,
@@ -70,7 +71,7 @@ export function uploadToSignedUrl(
         reject(new Error(`Upload failed (${xhr.status})`));
       }
     };
-    xhr.onerror = () => reject(new Error("Upload failed"));
+    xhr.onerror = () => reject(new TypeError("Upload failed"));
     xhr.send(body);
   });
 }

@@ -117,6 +117,14 @@ export function appendMessage(
 /** Prefix of messages shown before the server saved them. */
 export const LOCAL_MESSAGE_PREFIX = "local-";
 
+/**
+ * The copy on screen of my message `id` until the server saved it.
+ * The app makes the id, so the two are known to be the same message.
+ */
+export function localMessageId(id: string): string {
+  return `${LOCAL_MESSAGE_PREFIX}${id}`;
+}
+
 /** Shown right away while sending, or failed to send. */
 export function isPendingMessage(message: Pick<Message, "id">): boolean {
   return message.id.startsWith(LOCAL_MESSAGE_PREFIX);
@@ -150,14 +158,25 @@ function insertInOrder(
   return [...messages.slice(0, index), message, ...messages.slice(index)];
 }
 
-/** The server saved my message: it takes the place of its sending copy. */
+/**
+ * The server saved my message: it takes the place of its sending copy.
+ * `hasOlder`: the chat has older messages that aren't loaded.
+ */
 export function replaceLocalMessage(
   messages: Message[],
   localId: string,
   saved: Message,
+  { hasOlder = false }: { hasOlder?: boolean } = {},
 ): Message[] {
   const index = messages.findIndex((item) => item.id === localId);
   const others = messages.filter((item) => item.id !== localId);
+  const oldest = others.find((item) => !isPendingMessage(item));
+
+  // It was saved long ago (only the answer got lost) and comes with its
+  // page: older pages are loaded from the oldest message shown here.
+  if (hasOlder && oldest && sentAt(saved) < sentAt(oldest)) {
+    return others;
+  }
 
   return index === -1 || others.some((item) => item.id === saved.id)
     ? upsertMessage(others, saved)
@@ -173,20 +192,17 @@ export function upsertMessage(
   );
 
   if (existingIndex === -1) {
-    // My saved message arrived (realtime can beat the POST
-    // response): it takes the place of its "sending" copy.
-    if (message.sender === "me" && !isPendingMessage(message)) {
-      const pendingIndex = messages.findIndex(
-        (item) =>
-          isPendingMessage(item) &&
-          item.status === "sending" &&
-          item.text === message.text &&
-          Boolean(item.imageUrl || item.file) === Boolean(message.imageUrl || message.file),
-      );
+    const copyId = localMessageId(message.id);
 
-      if (pendingIndex !== -1) {
-        return replaceLocalMessage(messages, messages[pendingIndex].id, message);
-      }
+    // My saved message arrived (realtime can beat the POST
+    // response): it takes the place of its copy.
+    if (messages.some((item) => item.id === copyId)) {
+      return replaceLocalMessage(messages, copyId, message);
+    }
+
+    // The copy of a message that is there already.
+    if (isPendingMessage(message) && messages.some((item) => localMessageId(item.id) === message.id)) {
+      return messages;
     }
 
     return insertInOrder(messages, message);
@@ -231,7 +247,7 @@ export function addNewestPage(
     return null;
   }
 
-  const ids = new Set(page.map((message) => message.id));
+  const ids = new Set(page.flatMap(({ id }) => [id, localMessageId(id)]));
   const newest = sentAt(page[page.length - 1]);
 
   return [

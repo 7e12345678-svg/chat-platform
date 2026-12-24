@@ -78,7 +78,7 @@ describe("StickerPicker GIFs", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Send my GIF 2" }));
 
-    expect(handlers.onSendMyGif).toHaveBeenCalledWith(GIF_2);
+    expect(handlers.onSendMyGif).toHaveBeenCalledWith({ id: GIF_2, url: expect.stringContaining("https://") });
     expect(handlers.onClose).toHaveBeenCalled();
   });
 

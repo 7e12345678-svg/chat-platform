@@ -23,7 +23,7 @@ export interface StickerPickerProps {
   /** Tenor search; without it (and without onSendMyGif), no GIF tab. */
   onSendGif?: (url: string) => void;
   /** Sends one of my own GIFs; without it, no "My GIFs". */
-  onSendMyGif?: (gifId: string) => void;
+  onSendMyGif?: (gif: { id: string; url: string }) => void;
   /** Opens the GIF maker. */
   onCreateGif?: () => void;
   onClose: () => void;
@@ -217,7 +217,7 @@ export function StickerPicker({ onSendSticker, onSendGif, onSendMyGif, onCreateG
                       type="button"
                       aria-label={t("Send my GIF {n}", { n: index + 1 })}
                       onClick={() => {
-                        onSendMyGif(gif.id);
+                        onSendMyGif(gif);
                         onClose();
                       }}
                       className="h-full w-full transition hover:opacity-80"
