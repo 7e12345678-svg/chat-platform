@@ -154,7 +154,15 @@ export async function checkSharedRateLimit(name: RateLimitName, subject: string)
   }
 
   const rule: RateLimitRule = RATE_LIMITS[name];
-  const shared = await hitSharedRateLimit(`${name}:${subject}`, rule.limit, rule.windowMs);
+  const key = `${name}:${subject}`;
+  const shared = await hitSharedRateLimit(key, rule.limit, rule.windowMs);
+
+  if (shared) {
+    // Remember that answer: until then memory says no by itself, and
+    // a refused request doesn't count, so the wait never gets longer.
+    const freeAt = Date.now() + shared * 1000;
+    hits.set(key, Array<number>(rule.limit).fill(freeAt - rule.windowMs));
+  }
 
   return shared ?? 0;
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/rate-limit-store", () => ({ hitSharedRateLimit: vi.fn() }));
 
@@ -61,6 +61,10 @@ describe("checkSharedRateLimit", () => {
     sharedCounter.mockReset();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("asks the shared counter with the rule's limit and window", async () => {
     sharedCounter.mockResolvedValue(0);
 
@@ -85,6 +89,23 @@ describe("checkSharedRateLimit", () => {
 
     expect(await checkSharedRateLimit("mfa", "u1")).toBeGreaterThan(0);
     expect(sharedCounter).not.toHaveBeenCalled();
+  });
+
+  it("keeps to the wait it gave: trying too early neither lengthens it nor asks the database again", async () => {
+    vi.useFakeTimers();
+    const freeAt = Date.now() + 20 * 60_000;
+    // The five codes of this hour went out through other servers.
+    sharedCounter.mockImplementation(async () => Math.max(0, Math.ceil((freeAt - Date.now()) / 1000)));
+
+    for (let minute = 0; minute < 10; minute += 1) {
+      expect(await checkSharedRateLimit("resetCode", "dara@example.com")).toBe((20 - minute) * 60);
+      vi.advanceTimersByTime(60_000);
+    }
+
+    expect(sharedCounter).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(freeAt);
+    expect(await checkSharedRateLimit("resetCode", "dara@example.com")).toBe(0);
   });
 
   it("falls back to this server's memory when the counter can't answer", async () => {
