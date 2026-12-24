@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { LockKeyhole, MonitorSmartphone, RefreshCw, ShieldCheck, Zap } from "lucide-react";
@@ -8,7 +9,11 @@ import { rememberInviteFromAddress } from "@/lib/chat/invite-pending";
 import { clearOfflineData } from "@/lib/offline";
 
 import { SocialLogin } from "@/components/auth/SocialLogin";
+import { RESET_PARAM } from "@/lib/auth/password-reset";
 import { signInErrorMessage } from "@/lib/auth/sign-in-error";
+
+// Only downloaded by people who forgot their password.
+const PasswordReset = dynamic(() => import("@/components/auth/PasswordReset"), { ssr: false });
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -21,6 +26,7 @@ export default function LoginPage() {
   // Step 2 of sign-in for accounts with two-factor login.
   const [mfaStep, setMfaStep] = useState(false);
   const [code, setCode] = useState("");
+  const [forgotPassword, setForgotPassword] = useState(false);
 
   // Signed out: no one else's chats stay saved for offline use.
   useEffect(() => {
@@ -36,6 +42,11 @@ export default function LoginPage() {
 
       if (params.get("mfa") === "1") {
         setMfaStep(true);
+      }
+
+      // /auth/login?reset=1: from Settings, the current password is forgotten.
+      if (params.has(RESET_PARAM)) {
+        setForgotPassword(true);
       }
 
       // /auth/login?error=…: Google / Apple sign-in didn't finish.
@@ -79,6 +90,19 @@ export default function LoginPage() {
     setMfaStep(false);
     setCode("");
     setError("");
+    window.history.replaceState(null, "", "/auth/login");
+  }
+
+  function openPasswordReset() {
+    setError("");
+    setValidationErrors([]);
+    setForgotPassword(true);
+  }
+
+  function closePasswordReset(typedEmail: string) {
+    setEmail(typedEmail);
+    setPassword("");
+    setForgotPassword(false);
     window.history.replaceState(null, "", "/auth/login");
   }
 
@@ -253,6 +277,7 @@ password,
             </div>
 
             <div className="rounded-[28px] border border-white/10 bg-white/[0.045] p-6 shadow-[0_30px_100px_rgba(0,0,0,0.45)] backdrop-blur-2xl sm:p-8 lg:p-10">
+              {!forgotPassword && (
               <div className="mb-8 flex items-start justify-between gap-4">
                 <div>
                   <p className="mb-3 text-xs font-medium uppercase tracking-[0.2em] text-blue-300/70">
@@ -275,8 +300,11 @@ password,
                   English
                 </button>
               </div>
+              )}
 
-              {mfaStep ? (
+              {forgotPassword ? (
+                <PasswordReset email={email} onBack={closePasswordReset} />
+              ) : mfaStep ? (
                 <form onSubmit={handleVerifyCode} className="space-y-5">
                   <div className="flex items-start gap-2.5 rounded-2xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-sm text-blue-100">
                     <LockKeyhole aria-hidden="true" size={18} className="mt-0.5 shrink-0" />
@@ -392,6 +420,7 @@ password,
 
                   <button
                     type="button"
+                    onClick={openPasswordReset}
                     className="text-sm font-medium text-blue-300 transition-colors hover:text-blue-200"
                   >
                     Forgot password?
@@ -432,7 +461,7 @@ password,
               </form>
               )}
 
-              {!mfaStep && (
+              {!mfaStep && !forgotPassword && (
                 <>
                   <div className="my-8 flex items-center gap-4">
                     <div className="h-px flex-1 bg-white/8" />

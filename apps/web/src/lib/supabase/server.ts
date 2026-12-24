@@ -46,6 +46,17 @@ export async function createSupabaseServerClient() {
 }
 
 /**
+ * A client without cookies: what it does signs nobody in here.
+ * For Auth requests of people who are signed out.
+ */
+export function createSupabasePublicClient() {
+  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+    global: { fetch: timedFetch },
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
+
+/**
  * ============================================================
  * SUPABASE ADMIN CLIENT
  * ============================================================

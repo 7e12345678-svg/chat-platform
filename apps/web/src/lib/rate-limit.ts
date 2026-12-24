@@ -39,6 +39,11 @@ export const RATE_LIMITS = {
   phoneCode: { limit: 5, windowMs: 60 * 60_000 },
   phoneCodeIp: { limit: 10, windowMs: 60 * 60_000 },
   phoneVerify: { limit: 10, windowMs: 15 * 60_000 },
+  /** Emailing a code for a forgotten password: few per address, the mail quota is small. */
+  resetCode: { limit: 5, windowMs: 60 * 60_000 },
+  resetCodeIp: { limit: 10, windowMs: 60 * 60_000 },
+  /** Guessing that code. */
+  resetVerify: { limit: 10, windowMs: 60 * 60_000 },
   post: { limit: 30, windowMs: 60 * 60_000 },
   postUpload: { limit: 60, windowMs: 60 * 60_000 },
   postInteract: { limit: 120, windowMs: 60_000 },
