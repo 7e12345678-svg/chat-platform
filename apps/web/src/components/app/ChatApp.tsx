@@ -97,22 +97,21 @@ import {
 import {
   addNewestPage,
   describeMessageForPreview,
+  isPendingMessage,
   isSharedPostText,
-  LOCAL_MESSAGE_PREFIX,
   mapRealtimeMessage,
   needsHydration,
   replaceLocalMessage,
   replaceWithPage,
   upsertMessage,
 } from "@/lib/chat/messages";
+import { createOutbox, type NewMessage, type Outbox } from "@/lib/chat/outbox";
 import type { PollInput } from "@/lib/chat/rich";
 import { attempt } from "@/lib/attempt";
 import type { MessageLocation } from "@/lib/chat/location";
 import { apiRequest, uploadToSignedUrl } from "@/lib/posts-client";
 import { clearOfflineData, useOnlineStatus } from "@/lib/offline";
 import { registerServiceWorker, syncPushSubscription } from "@/lib/push-client";
-import { isImageType, validateAttachment } from "@/lib/chat/attachments";
-import { shrinkPhoto } from "@/lib/shrink-photo";
 import {
   formatDocumentTitle,
   keepSoundUnlocked,
@@ -212,13 +211,6 @@ const LAST_SEEN_REFRESH_INTERVAL = 60 * 1000;
 
 /** The session is missing or expired (HTTP 401). */
 class AuthRequiredError extends Error {}
-
-/**
- * The API refused a request with a message for the user
- * (e.g. blocked, file too large). Shown as a toast only: not
- * logged with console.error, which opens the dev overlay.
- */
-class ApiRequestError extends Error {}
 
 /** With fewer friends than this, the home feed suggests people. */
 const SUGGEST_FRIENDS_BELOW = 5;
@@ -2350,6 +2342,7 @@ if (loadedMessages) {
 
   /** Forget a conversation locally (after leaving it). */
   const forgetConversation = (conversationId: ConversationId) => {
+    outboxRef.current?.discardChat(conversationId);
     setConversations((current) =>
       current.filter((conversation) => conversation.id !== conversationId),
     );
@@ -2639,297 +2632,64 @@ useEffect(() => {
   });
 
   /* ==========================================================
- * SEND MESSAGE
- *
- * Supports:
- * - Text only
- * - Image only
- * - Text + image
- * - Reply + image
- * ========================================================== */
+   * SEND A MESSAGE
+   *
+   * It shows up right away; lib/chat/outbox.ts sends it, once,
+   * and keeps it until that worked.
+   * ========================================================== */
 
-/** Messages shown before the server saved them, for retry. */
-const pendingSendsRef = useRef(
-  new Map<
-    string,
-    {
-      conversationId: ConversationId;
-      text: string;
-      replyTo?: Message["replyTo"];
-      file?: File;
-      voiceDurationMs?: number;
-      previewUrl: string | null;
+  const outboxRef = useRef<Outbox | null>(null);
+
+  const sessionExpired = useEffectEvent(() => handleSessionExpired());
+
+  useEffect(() => {
+    const change = (conversationId: string, update: (messages: Message[]) => Message[]) =>
+      setMessagesByConversation((current) => ({
+        ...current,
+        [conversationId]: update(current[conversationId] ?? []),
+      }));
+
+    const outbox = createOutbox({
+      show: (conversationId, copy) => change(conversationId, (messages) => upsertMessage(messages, copy)),
+      replace: (conversationId, copyId, saved) => {
+        const hasOlder = historyRef.current[conversationId]?.hasMore;
+        change(conversationId, (messages) => replaceLocalMessage(messages, copyId, saved, { hasOlder }));
+      },
+      remove: (conversationId, copyId) =>
+        change(conversationId, (messages) => messages.filter((message) => message.id !== copyId)),
+      onRefused: setToast,
+      onSignedOut: () => sessionExpired(),
+    });
+
+    outboxRef.current = outbox;
+    void getCurrentUserId().then((userId) => {
+      if (userId) void outbox.start(userId);
+    });
+
+    return () => outbox.stop();
+  }, []);
+
+  // Without a connection the session may not say who I am; the saved profile does.
+  useEffect(() => {
+    if (profile?.id) void outboxRef.current?.start(profile.id);
+  }, [profile?.id]);
+
+  const send = (message: Omit<NewMessage, "conversationId">) => {
+    if (selectedConversationId) {
+      outboxRef.current?.send({ ...message, conversationId: selectedConversationId });
     }
-  >(),
-);
-
-const replacePendingMessage = (
-  conversationId: ConversationId,
-  localId: string,
-  update: (message: Message) => Message | null,
-) => {
-  setMessagesByConversation((currentMessages) => {
-    const list = currentMessages[conversationId] ?? [];
-
-    if (!list.some((message) => message.id === localId)) {
-      return currentMessages;
-    }
-
-    return {
-      ...currentMessages,
-      [conversationId]: list.flatMap((message) => {
-        if (message.id !== localId) return [message];
-        const next = update(message);
-        return next ? [next] : [];
-      }),
-    };
-  });
-};
-
-/**
- * Send a message. It shows up right away ("sending"), then
- * the saved message from the server takes its place. If it
- * fails it stays as "not sent", to retry with a tap.
- */
-const handleSendMessage = async (
-  text: string,
-  replyTo?: Message["replyTo"],
-  file?: File,
-  voiceDurationMs?: number,
-  targetConversationId?: ConversationId,
-) => {
-  const trimmedText =
-    text.trim();
-
-  /* --------------------------------------------------------
-   * 1. Prevent empty message.
-   * -------------------------------------------------------- */
-
-  if (
-    !trimmedText &&
-    !file
-  ) {
-    return;
-  }
-
-  const conversationId = targetConversationId ?? selectedConversationId;
-
-  if (!conversationId) {
-    return;
-  }
-
-  /* --------------------------------------------------------
-   * 2. Show it right away.
-   * -------------------------------------------------------- */
-
-  const localId = `${LOCAL_MESSAGE_PREFIX}${crypto.randomUUID()}`;
-  const createdAt = new Date().toISOString();
-  const isImage = file ? isImageType(file.type) : false;
-  const previewUrl = file && isImage ? URL.createObjectURL(file) : null;
-
-  pendingSendsRef.current.set(localId, {
-    conversationId,
-    text,
-    replyTo,
-    file,
-    voiceDurationMs,
-    previewUrl,
-  });
-
-  const pendingMessage: Message = {
-    id: localId,
-    sender: "me",
-    senderId: currentUserIdRef.current ?? undefined,
-    text: trimmedText,
-    time: new Date(createdAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
-    createdAt,
-    status: "sending",
-    ...(replyTo ? { replyTo } : {}),
-    ...(previewUrl ? { imageUrl: previewUrl } : {}),
-    ...(file && !isImage
-      ? {
-          file: {
-            name: file.name,
-            size: file.size,
-            type: file.type,
-            url: null,
-            voiceDurationMs: voiceDurationMs ?? null,
-          },
-        }
-      : {}),
   };
 
-  setMessagesByConversation((currentMessages) => ({
-    ...currentMessages,
-    [conversationId]: [...(currentMessages[conversationId] ?? []), pendingMessage],
-  }));
+  const handleSendMessage = (text: string, replyTo?: Message["replyTo"], file?: File) => {
+    const trimmedText = text.trim();
 
-  return attempt(async () => {
-    let imagePath = "";
-    let uploadedFile:
-      | { path: string; name: string; size: number; type: string }
-      | null = null;
-
-    /* ======================================================
-     * 3. UPLOAD ATTACHMENT
-     *    Images → message-images, other files → message-files
-     * ====================================================== */
-
-    if (file) {
-      const upload = await shrinkPhoto(file);
-      const validationError = validateAttachment(upload);
-
-      if (validationError) {
-        fail(new ApiRequestError(validationError));
-      }
-
-      // Straight to storage: too big a file for our own server (4.5 MB).
-      const prepared = await apiRequest<{ path: string; signedUrl: string }>(
-        `/api/conversations/${encodeURIComponent(conversationId)}/uploads`,
-        { method: "POST", body: JSON.stringify({ name: upload.name, type: upload.type, size: upload.size }) },
-        "Could not start the upload",
-      );
-
-      if (!prepared.ok) {
-        fail(
-          prepared.status === 401
-            ? new AuthRequiredError("Authentication required")
-            : new ApiRequestError(prepared.message),
-        );
-      }
-
-      const { path, signedUrl } = prepared.data;
-      const uploaded = await attempt(
-        () => uploadToSignedUrl(signedUrl, upload).then(() => true),
-        () => false,
-      );
-
-      if (!uploaded) {
-        fail(new ApiRequestError(t("Upload failed. Please try again.")));
-      }
-
-      if (isImageType(upload.type)) {
-        imagePath = path;
-      } else {
-        uploadedFile = { path, name: upload.name.slice(0, 200), size: upload.size, type: upload.type };
-      }
+    if (trimmedText || file) {
+      send({ text: trimmedText, replyTo, file });
     }
+  };
 
-    /* ======================================================
-     * 4. CREATE MESSAGE
-     * ====================================================== */
-
-    const response =
-      await fetch(
-        `/api/conversations/${conversationId}/messages`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type":
-              "application/json",
-          },
-          body: JSON.stringify({
-            text: trimmedText,
-            ...(imagePath ? { imagePath } : {}),
-            ...(uploadedFile ? { file: uploadedFile } : {}),
-            ...(replyTo ? { replyToId: replyTo.id } : {}),
-            ...(uploadedFile && voiceDurationMs ? { voiceDurationMs: Math.round(voiceDurationMs) } : {}),
-          }),
-        },
-      );
-
-    if (response.status === 401) {
-      fail(new AuthRequiredError("Authentication required"));
-    }
-
-    if (!response.ok) {
-      const errorData =
-        await response
-          .json()
-          .catch(() => null);
-
-      fail(new ApiRequestError(
-        errorData?.message ||
-          "Failed to send message",
-      ));
-    }
-
-    const result =
-      await response.json();
-
-    const apiMessage =
-      result.data as Message;
-
-    // The API returns the saved reply preview; fall back to the
-    // local one if it is missing.
-    const newMessage: Message = {
-      ...apiMessage,
-      ...(replyTo && !apiMessage.replyTo ? { replyTo } : {}),
-    };
-
-    /* ======================================================
-     * 5. THE SAVED MESSAGE TAKES THE PLACE OF THE LOCAL ONE
-     * ====================================================== */
-
-    pendingSendsRef.current.delete(localId);
-
-    setMessagesByConversation((currentMessages) => ({
-      ...currentMessages,
-      [conversationId]: replaceLocalMessage(
-        currentMessages[conversationId] ?? [],
-        localId,
-        newMessage,
-      ),
-    }));
-
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-    }
-  }, (error: unknown) => {
-    if (error instanceof AuthRequiredError) {
-      handleSessionExpired();
-      return;
-    }
-
-    if (!(error instanceof ApiRequestError)) {
-      console.error(
-        "Failed to send message:",
-        error,
-      );
-    }
-
-    replacePendingMessage(conversationId, localId, (message) => ({ ...message, status: "failed" }));
-
-    setToast(
-      error instanceof Error ? error.message : "Failed to send message",
-    );
-  });
-};
-
-/** Tap on "not sent": send it again. */
-const handleRetryMessage = (localId: string) => {
-  const pending = pendingSendsRef.current.get(localId);
-
-  if (!pending) {
-    return;
-  }
-
-  pendingSendsRef.current.delete(localId);
-  replacePendingMessage(pending.conversationId, localId, () => null);
-
-  if (pending.previewUrl) {
-    URL.revokeObjectURL(pending.previewUrl);
-  }
-
-  void handleSendMessage(
-    pending.text,
-    pending.replyTo,
-    pending.file,
-    pending.voiceDurationMs,
-    pending.conversationId,
-  );
-};
-
+  /** Tap on "not sent" or "waiting": try again now. */
+  const handleRetryMessage = (copyId: string) => outboxRef.current?.retry(copyId);
 
     /* ==========================================================
    * EDIT MESSAGE
@@ -3062,6 +2822,12 @@ const handleRetryMessage = (localId: string) => {
   const handleDeleteMessage = async (
     messageId: string,
   ) => {
+    // Never sent: there is nothing to delete for the others.
+    if (isPendingMessage({ id: messageId })) {
+      outboxRef.current?.discard(messageId);
+      return;
+    }
+
     const conversationId = selectedConversationId;
 
     return attempt(async () => {
@@ -3104,7 +2870,7 @@ const handleRetryMessage = (localId: string) => {
     durationMs: number,
     replyTo?: Message["replyTo"],
   ) => {
-    void handleSendMessage("", replyTo, file, durationMs);
+    send({ text: "", replyTo, file, voiceDurationMs: durationMs });
   };
 
   /* ==========================================================
@@ -3293,58 +3059,6 @@ const handleRetryMessage = (localId: string) => {
     }));
   };
 
-  const sendRichMessage = async (body: { sticker: string } | { gifUrl: string }) => {
-    const conversationId = selectedConversationId;
-
-    if (!conversationId) {
-      return;
-    }
-
-    const result = await requestJson(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
-      { method: "POST", body: JSON.stringify(body) },
-      "sticker" in body ? "Could not send the sticker" : "Could not send the GIF",
-    );
-
-    if (!result.ok) {
-      setToast(result.message);
-      return;
-    }
-
-    showSentMessage(conversationId, result.data as Message);
-  };
-
-  /** Send one of my own GIFs: copied into the chat, then sent as a photo. */
-  const sendMyGif = async (gifId: string, conversationId = selectedConversationId): Promise<string | null> => {
-    if (!conversationId) {
-      return t("Could not send the GIF");
-    }
-
-    const chat = `/api/conversations/${encodeURIComponent(conversationId)}`;
-    const copied = await requestJson(
-      `${chat}/gif`,
-      { method: "POST", body: JSON.stringify({ gifId }) },
-      "Could not send the GIF",
-    );
-
-    if (!copied.ok) {
-      return copied.message;
-    }
-
-    const sent = await requestJson(
-      `${chat}/messages`,
-      { method: "POST", body: JSON.stringify({ imagePath: (copied.data as { path: string }).path }) },
-      "Could not send the GIF",
-    );
-
-    if (!sent.ok) {
-      return sent.message;
-    }
-
-    showSentMessage(conversationId, sent.data as Message);
-    return null;
-  };
-
   /** Keep a GIF made in the GIF maker, and send it to the open chat when asked. */
   const saveCreatedGif = async (gif: Blob, send: boolean): Promise<string | null> => {
     const conversationId = selectedConversationId;
@@ -3362,13 +3076,8 @@ const handleRetryMessage = (localId: string) => {
       return null;
     }
 
-    const failure = await sendMyGif((saved.data as { gif: { id: string } }).gif.id, conversationId);
-
-    if (failure) {
-      // It is kept: it can be sent again from My GIFs.
-      setToast(failure);
-    }
-
+    const { gif: myGif } = saved.data as { gif: { id: string; url: string } };
+    outboxRef.current?.send({ conversationId, text: "", myGif });
     return null;
   };
 
@@ -3383,25 +3092,9 @@ const handleRetryMessage = (localId: string) => {
     setToast(result.ok ? t("Saved to My GIFs") : result.message);
   };
 
-  /** Send a point on the map. Resolves to an error message or null. */
+  /** Send a point on the map. */
   const sendLocation = async (location: MessageLocation): Promise<string | null> => {
-    const conversationId = selectedConversationId;
-
-    if (!conversationId) {
-      return t("Could not send the location");
-    }
-
-    const result = await requestJson(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
-      { method: "POST", body: JSON.stringify({ location }) },
-      "Could not send the location",
-    );
-
-    if (!result.ok) {
-      return result.message;
-    }
-
-    showSentMessage(conversationId, result.data as Message);
+    send({ text: "", location });
     return null;
   };
 
@@ -3453,6 +3146,7 @@ const handleRetryMessage = (localId: string) => {
 
   const handleForward = async (
     targetConversationId: string,
+    id: string,
   ): Promise<string | void> => {
     if (!forwardingMessage) {
       return;
@@ -3462,7 +3156,7 @@ const handleRetryMessage = (localId: string) => {
       `/api/conversations/${encodeURIComponent(targetConversationId)}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ forwardFromId: forwardingMessage.id }),
+        body: JSON.stringify({ id, forwardFromId: forwardingMessage.id }),
       },
       "Could not forward the message",
     );
@@ -3733,7 +3427,7 @@ const handleRetryMessage = (localId: string) => {
   const mySeenTarget = isActiveGroup
     ? [...currentMessages]
         .reverse()
-        .find((message) => message.sender === "me" && !message.deleted && message.createdAt)
+        .find((message) => message.sender === "me" && !message.deleted && message.createdAt && !isPendingMessage(message))
     : undefined;
 
   const otherMembers = (activeMembers ?? []).filter(
@@ -3837,6 +3531,7 @@ const handleRetryMessage = (localId: string) => {
 
   const catchUp = () => {
     setPauses((count) => count + 1);
+    outboxRef.current?.resend();
     void refreshEverything();
 
     // (Other chats load when they are opened.)
@@ -3870,14 +3565,14 @@ const handleRetryMessage = (localId: string) => {
     };
   }, []);
 
-  const sharePostTo = async (targetConversationId: string): Promise<string | void> => {
+  const sharePostTo = async (targetConversationId: string, id: string): Promise<string | void> => {
     if (!sharingPost) return;
 
     const result = await requestJson(
       `/api/conversations/${encodeURIComponent(targetConversationId)}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ text: postLink(window.location.origin, sharingPost.id) }),
+        body: JSON.stringify({ id, text: postLink(window.location.origin, sharingPost.id) }),
       },
       "Could not share the post",
     );
@@ -3958,21 +3653,9 @@ const handleRetryMessage = (localId: string) => {
         label: message.text || message.summary || message.sticker || t("Message"),
       }),
     onOpenImage: setViewerImageId,
-    onSendSticker: (sticker: string) => {
-      void sendRichMessage({ sticker });
-    },
-    onSendGif: isActiveCompanion
-      ? undefined
-      : (gifUrl: string) => {
-          void sendRichMessage({ gifUrl });
-        },
-    onSendMyGif: isActiveCompanion
-      ? undefined
-      : (gifId: string) => {
-          void sendMyGif(gifId).then((failure) => {
-            if (failure) setToast(failure);
-          });
-        },
+    onSendSticker: (sticker: string) => send({ text: "", sticker }),
+    onSendGif: isActiveCompanion ? undefined : (gifUrl: string) => send({ text: "", gifUrl }),
+    onSendMyGif: isActiveCompanion ? undefined : (myGif: { id: string; url: string }) => send({ text: "", myGif }),
     onSaveGif: isActiveCompanion ? undefined : saveCreatedGif,
     onSaveGifFromMessage: (message: Message) => {
       void saveGifFromMessage(message);

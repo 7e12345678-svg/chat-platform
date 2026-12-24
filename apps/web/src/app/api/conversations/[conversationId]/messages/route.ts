@@ -333,17 +333,53 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   return NextResponse.json({ success: true, data });
 }
 
+/* ---------- the same message, sent again ---------- */
+
+/** Postgres: there is a row with this id already. */
+const UNIQUE_VIOLATION = "23505";
+
+async function findMessage(supabase: AdminClient, id: string): Promise<MessageRow | null> {
+  const { data, error } = await supabase.from("messages").select(MESSAGE_SELECT).eq("id", id).maybeSingle();
+
+  if (error) {
+    // Not needed to be safe: the database takes each id only once.
+    console.error("Failed to look for a message that was sent before:", error);
+  }
+
+  return (data as MessageRow | null) ?? null;
+}
+
+/** Sent twice at the same moment: the message the other request just saved. */
+async function findIfTaken(supabase: AdminClient, id: string | undefined, error: { code?: string } | null) {
+  return id && error?.code === UNIQUE_VIOLATION ? findMessage(supabase, id) : null;
+}
+
+/** It was saved before and only the answer got lost: answer again, do nothing else. */
+async function answerAgain(supabase: AdminClient, saved: MessageRow, conversationId: string, userId: string) {
+  if (saved.sender_id !== userId || saved.conversation_id !== conversationId) {
+    return jsonError("Failed to save message", 409);
+  }
+
+  const [message] = await toApiMessages(supabase, [saved], userId);
+
+  return NextResponse.json({ success: true, data: message });
+}
+
 /**
  * ============================================================
  * POST: send a message
  * ============================================================
  *
  * Body {
+ *   id?: string,                        a new UUID, made by the app
  *   text?: string,
  *   imagePath?: string,                 from POST .../uploads
  *   file?: { path, name, size, type },  from POST .../uploads
  *   replyToId?: string
  * }
+ *
+ * The app sends a message again with the same id when it got no
+ * answer: it is saved, and others are notified, only once.
  */
 export async function POST(request: Request, { params }: RouteContext) {
   const user = await requireUser();
@@ -359,25 +395,33 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
 
   const { conversationId } = await params;
+  const body = await request.json().catch(() => null);
+  const id: unknown = body?.id;
+
+  if (id !== undefined && !isUuid(id)) {
+    return jsonError("Invalid message id", 400);
+  }
+
   const supabase = createSupabaseAdminClient();
 
-  const conversation = await findConversation(supabase, conversationId);
+  // All checks at once: one round trip.
+  const [conversation, membership, savedBefore] = await Promise.all([
+    findConversation(supabase, conversationId),
+    checkConversationMembership(supabase, conversationId, user.id),
+    id ? findMessage(supabase, id) : null,
+  ]);
 
   if (!conversation.ok) {
     return conversation.response;
   }
 
-  const membership = await checkConversationMembership(
-    supabase,
-    conversationId,
-    user.id,
-  );
-
   if (!membership.ok) {
     return membershipErrorResponse(membership);
   }
 
-  const body = await request.json().catch(() => null);
+  if (savedBefore) {
+    return answerAgain(supabase, savedBefore, conversationId, user.id);
+  }
 
   /* ---------- to the AI: text and stickers, so many a day ---------- */
 
@@ -398,7 +442,7 @@ export async function POST(request: Request, { params }: RouteContext) {
       return jsonError("Invalid message to forward", 400);
     }
 
-    return createForwardedMessage(supabase, conversationId, user.id, forwardFromId);
+    return createForwardedMessage(supabase, conversationId, user.id, forwardFromId, id);
   }
 
   const text = typeof body?.text === "string" ? body.text.trim() : "";
@@ -569,6 +613,7 @@ export async function POST(request: Request, { params }: RouteContext) {
   const { data, error } = await supabase
     .from("messages")
     .insert({
+      ...(id ? { id } : {}),
       conversation_id: conversationId,
       sender_id: user.id,
       content: text || null,
@@ -582,6 +627,12 @@ export async function POST(request: Request, { params }: RouteContext) {
     })
     .select(MESSAGE_SELECT)
     .single();
+
+  const other = await findIfTaken(supabase, id, error);
+
+  if (other) {
+    return answerAgain(supabase, other, conversationId, user.id);
+  }
 
   if (error) {
     console.error("Failed to save message:", error);
@@ -622,6 +673,7 @@ async function createForwardedMessage(
   conversationId: string,
   userId: string,
   forwardFromId: string,
+  id: string | undefined,
 ) {
   const blocked = await checkBlockedInDirect(supabase, conversationId, userId);
 
@@ -640,6 +692,7 @@ async function createForwardedMessage(
   const { data, error } = await supabase
     .from("messages")
     .insert({
+      ...(id ? { id } : {}),
       conversation_id: conversationId,
       sender_id: userId,
       ...fields,
@@ -647,6 +700,12 @@ async function createForwardedMessage(
     })
     .select(MESSAGE_SELECT)
     .single();
+
+  const other = await findIfTaken(supabase, id, error);
+
+  if (other) {
+    return answerAgain(supabase, other, conversationId, userId);
+  }
 
   if (error) {
     console.error("Failed to save forwarded message:", error);

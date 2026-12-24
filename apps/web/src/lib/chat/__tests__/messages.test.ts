@@ -306,8 +306,9 @@ describe("deleted and attachment messages", () => {
 });
 
 describe("pending (sending) messages", () => {
+  // A message has its id before it is sent; its copy on screen is "local-<id>".
   const pending = {
-    id: "local-1",
+    id: "local-message-9",
     sender: "me" as const,
     text: "Hi there",
     time: "3:00 PM",
@@ -326,13 +327,19 @@ describe("pending (sending) messages", () => {
     expect(upsertMessage([other, pending], saved)).toEqual([other, saved]);
   });
 
-  it("keeps failed copies and different texts", () => {
-    const failed = { ...pending, status: "failed" as const };
+  it.each(["failed", "waiting"] as const)("replaces a %s copy too: it was saved after all, only the answer got lost", (status) => {
+    expect(upsertMessage([{ ...pending, status }], saved)).toEqual([saved]);
+  });
 
-    expect(upsertMessage([failed], saved)).toEqual([failed, saved]);
-    expect(upsertMessage([pending], { ...saved, text: "Other" })).toHaveLength(2);
-    // Someone else's message never replaces mine.
-    expect(upsertMessage([pending], { ...saved, sender: "other" })).toHaveLength(2);
+  it("leaves it alone when another message says the same", () => {
+    // From my other phone, or from someone else.
+    expect(upsertMessage([pending], { ...saved, id: "message-10" })).toHaveLength(2);
+    expect(upsertMessage([pending], { ...saved, id: "message-11", sender: "other" })).toHaveLength(2);
+  });
+
+  it("isn't shown again next to the saved message", () => {
+    expect(upsertMessage([saved], pending)).toEqual([saved]);
+    expect(upsertMessage([], pending)).toEqual([pending]);
   });
 });
 
@@ -357,6 +364,12 @@ describe("addNewestPage: the newest messages again, after a pause", () => {
 
   it("keeps a message that came in while the page was loading", () => {
     expect(ids(addNewestPage([message("a", 10), message("d", 14)], [message("a", 10), message("c", 13)]))).toEqual(["a", "c", "d"]);
+  });
+
+  it("drops the copy of a message that was saved after all", () => {
+    const loaded = [message("a", 10), message("local-b", 11), message("local-x", 12)];
+
+    expect(ids(addNewestPage(loaded, [message("a", 10), message("b", 11)]))).toEqual(["a", "b", "local-x"]);
   });
 
   it("drops a message that is gone", () => {
@@ -410,9 +423,25 @@ describe("messages stay in the order they were sent", () => {
 
   it("shows my message once when Realtime was faster than the answer", () => {
     const saved = { ...mine("saved-1", 2, "sent"), text: "1" };
-    const fromRealtime = upsertMessage([mine("local-1", 2)], saved);
+    const fromRealtime = upsertMessage([mine("local-saved-1", 2)], saved);
 
-    expect(ids(replaceLocalMessage(fromRealtime, "local-1", saved))).toEqual(["saved-1"]);
+    expect(ids(fromRealtime)).toEqual(["saved-1"]);
+    expect(ids(replaceLocalMessage(fromRealtime, "local-saved-1", saved))).toEqual(["saved-1"]);
+  });
+
+  describe("a message that turns out to be saved long ago", () => {
+    const list = [at("b", 5), at("c", 6), mine("local-a", 9)];
+    const saved = mine("a", 1, "sent");
+
+    it("goes to its place when the whole chat is loaded", () => {
+      expect(ids(replaceLocalMessage(list, "local-a", saved, { hasOlder: false }))).toEqual(["a", "b", "c"]);
+    });
+
+    it("waits for its page when older ones aren't loaded: a gap would hide those between", () => {
+      expect(ids(replaceLocalMessage(list, "local-a", saved, { hasOlder: true }))).toEqual(["b", "c"]);
+      expect(ids(replaceLocalMessage(list, "local-a", mine("a", 7, "sent"), { hasOlder: true }))).toEqual(["b", "c", "a"]);
+      expect(ids(replaceLocalMessage([mine("local-a", 9)], "local-a", saved, { hasOlder: true }))).toEqual(["a"]);
+    });
   });
 });
 
@@ -441,5 +470,9 @@ describe("replaceWithPage: a chat's newest page takes the place of what was load
 
   it("keeps my messages that are still sending or not sent", () => {
     expect(ids(replaceWithPage([at("local-1", 3)], [at("a", 5)], new Set(["local-1"])))).toEqual(["a", "local-1"]);
+  });
+
+  it("drops the copy of a message that was saved after all", () => {
+    expect(ids(replaceWithPage([at("local-a", 3)], [at("a", 5)], new Set(["local-a"])))).toEqual(["a"]);
   });
 });

@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ME = "11111111-1111-4111-8111-111111111111";
@@ -345,6 +346,129 @@ describe("ChatApp with a bad connection", () => {
   });
 });
 
+describe("ChatApp sending on a weak connection", () => {
+  const SEND = "POST /api/conversations/c1/messages";
+  const inChat = () => within(document.querySelector<HTMLElement>("[data-message-list]")!);
+  type Sent = { id: string; text: string; sticker?: string };
+  /** Every request to send, also when its answer got lost. */
+  let sent: Sent[];
+  /** What the server has: each id once. */
+  let saved: Map<string, Sent>;
+  const works = (init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Sent;
+    sent.push(body);
+    if (!saved.has(body.id)) saved.set(body.id, { ...body, sender: "me", senderId: ME, createdAt: new Date().toISOString(), status: "sent" } as Sent);
+    return json(saved.get(body.id));
+  };
+  const answerIsLost = (init?: RequestInit) => {
+    works(init);
+    return Promise.reject(new TypeError("Failed to fetch"));
+  };
+  const openDara = async () => {
+    render(<ChatApp />);
+    await userEvent.click(await chatRow("Dara"));
+    await waitFor(() => expect(messageBoxes()).toHaveLength(1));
+  };
+  const write = async (text: string) => {
+    await userEvent.type(messageBoxes()[0], text);
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+  };
+  const isBack = () => {
+    replies[SEND] = works;
+    act(() => void window.dispatchEvent(new Event("online")));
+  };
+
+  beforeEach(() => {
+    setScreen("phone");
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    sent = [];
+    saved = new Map();
+    replies["GET /api/conversations/c1/messages"] = () => json([...saved.values()], { hasMore: false, pinned: [] });
+  });
+
+  it("keeps a message until the connection is back, and sends it once", async () => {
+    replies[SEND] = answerIsLost;
+    await openDara();
+    await write("On my way");
+    expect(await inChat().findByRole("button", { name: "Waiting for connection" })).toBeTruthy();
+
+    isBack();
+    await waitFor(() => expect(inChat().queryByRole("button", { name: "Waiting for connection" })).toBeNull());
+    expect(inChat().getAllByText("On my way")).toHaveLength(1);
+    // The same message both times: the server saves it once.
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(saved.size).toBe(1);
+  });
+
+  it("still has it when the app was closed in between", async () => {
+    replies[SEND] = answerIsLost;
+    await openDara();
+    await write("On my way");
+    await inChat().findByRole("button", { name: "Waiting for connection" });
+    cleanup();
+
+    replies[SEND] = works;
+    await openDara();
+    expect(await inChat().findByText("On my way")).toBeTruthy();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].id).toBe(sent[0].id);
+    await waitFor(() => expect(inChat().queryByRole("button", { name: "Waiting for connection" })).toBeNull());
+  });
+
+  it("shows it once when the server had it after all", async () => {
+    replies[SEND] = answerIsLost;
+    await openDara();
+    await write("On my way");
+    await inChat().findByRole("button", { name: "Waiting for connection" });
+
+    act(() =>
+      realtime.inbox?.({ id: sent[0].id, conversation_id: "c1", sender_id: ME, content: "On my way", image_url: null, status: "sent", created_at: new Date().toISOString() }),
+    );
+
+    await waitFor(() => expect(inChat().queryByRole("button", { name: "Waiting for connection" })).toBeNull());
+    expect(inChat().getAllByText("On my way")).toHaveLength(1);
+  });
+
+  it("forgets a message I decide not to send", async () => {
+    replies[SEND] = () => Promise.reject(new TypeError("Failed to fetch"));
+    await openDara();
+    await write("Never mind");
+    await userEvent.click(await inChat().findByRole("button", { name: "Delete message" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(inChat().queryByText("Never mind")).toBeNull();
+
+    isBack();
+    await waitFor(() => expect(requests.filter((request) => request === "GET /api/conversations").length).toBeGreaterThan(1));
+    expect(sent).toEqual([]);
+    expect(requests).not.toContain("DELETE /api/conversations/c1/messages");
+  });
+
+  it("says why when the server refuses it", async () => {
+    replies[SEND] = () => new Response(JSON.stringify({ success: false, message: "You can't message this person." }), { status: 403 });
+    await openDara();
+    await write("Hello?");
+
+    expect(await screen.findByText("You can't message this person.")).toBeTruthy();
+    expect(inChat().getByRole("button", { name: "Not sent · Tap to retry" })).toBeTruthy();
+  });
+
+  it("does the same for a sticker", async () => {
+    replies[SEND] = answerIsLost;
+    await openDara();
+    await userEvent.click(screen.getByRole("button", { name: "Stickers and GIFs" }));
+    const [sticker] = await screen.findAllByRole("button", { name: /^Send sticker/ });
+    await userEvent.click(sticker);
+    expect(await inChat().findByRole("button", { name: "Waiting for connection" })).toBeTruthy();
+
+    isBack();
+    await waitFor(() => expect(inChat().queryByRole("button", { name: "Waiting for connection" })).toBeNull());
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0].sticker).toBeTruthy();
+  });
+});
+
 describe("ChatApp marking messages as read", () => {
   /** The messages of every "I have read these" request. */
   let asked: string[][];
@@ -568,7 +692,7 @@ describe("ChatApp on a computer", () => {
       type: "image/jpeg",
       size: small.size,
     });
-    expect(uploadToSignedUrl).toHaveBeenCalledWith("https://storage.test/put", small);
+    expect(uploadToSignedUrl).toHaveBeenCalledWith("https://storage.test/put", expect.objectContaining({ name: small.name, size: small.size }));
     expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/messages")))).toMatchObject({ imagePath: "me/c1/small.jpg" });
     // The saved message takes the place of the one shown while sending.
     await waitFor(() => expect(document.querySelector('img[src="https://storage.test/small.jpg"]')).toBeTruthy());
@@ -839,7 +963,7 @@ describe("ChatApp: my own GIFs", () => {
 
     await waitFor(() => expect(requests).toContain("POST /api/conversations/c1/messages"));
     expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/gif")))).toEqual({ gifId: GIF_ID });
-    expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/messages")))).toEqual({ imagePath: `${ME}/c1/copy-gif.gif` });
+    expect(JSON.parse(String(bodies.get("POST /api/conversations/c1/messages")))).toMatchObject({ imagePath: `${ME}/c1/copy-gif.gif` });
     await waitFor(() => expect(document.querySelector(`img[src="${gifUrl}"]`)).toBeTruthy());
   });
 

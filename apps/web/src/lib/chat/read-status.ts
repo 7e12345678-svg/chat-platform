@@ -11,7 +11,7 @@ interface MessageWithStatus {
   id: string;
   sender?: "me" | "other";
   /** sending / failed: my own message, not saved yet. */
-  status?: MessageReadStatus | "sending" | "failed";
+  status?: MessageReadStatus | "sending" | "waiting" | "failed";
 }
 
 // ----------------------------------------------------------

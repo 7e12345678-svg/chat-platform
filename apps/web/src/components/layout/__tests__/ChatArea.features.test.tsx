@@ -103,6 +103,39 @@ describe("ChatArea: pins, forward, mentions, seen by", () => {
     expect(onRetryMessage).toHaveBeenCalledWith("local-b");
   });
 
+  it("says when a message waits for the connection; a tap tries now", () => {
+    const onRetryMessage = vi.fn();
+    const waiting = message({ id: "local-a", sender: "me", senderId: "me", text: "no signal here", status: "waiting" });
+
+    render(<ChatArea {...baseProps} onRetryMessage={onRetryMessage} messages={[waiting]} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Waiting for connection" }));
+    expect(onRetryMessage).toHaveBeenCalledWith("local-a");
+  });
+
+  it("lets me delete a message that wasn't sent, after asking", () => {
+    const onDeleteMessage = vi.fn();
+    const mine = (id: string, status: "sending" | "waiting" | "failed") => message({ id, sender: "me", senderId: "me", text: id, status });
+
+    render(
+      <ChatArea
+        {...baseProps}
+        onDeleteMessage={onDeleteMessage}
+        messages={[mine("local-a", "sending"), mine("local-b", "waiting"), mine("local-c", "failed")]}
+      />,
+    );
+
+    // Not the one that is on its way right now.
+    const bins = screen.getAllByRole("button", { name: "Delete message" });
+    expect(bins).toHaveLength(2);
+
+    fireEvent.click(bins[1]);
+    expect(screen.getByText("Delete this message?")).toBeTruthy();
+    expect(onDeleteMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(onDeleteMessage).toHaveBeenCalledWith("local-c");
+  });
+
   it("labels forwarded messages", () => {
     render(<ChatArea {...baseProps} messages={[message({ forwarded: true })]} />);
     expect(screen.getByText("Forwarded")).toBeTruthy();
