@@ -34,7 +34,11 @@ async function post(body: Record<string, string>): Promise<string | null> {
   );
 
   if (result.ok) return null;
-  return result.status === 429 ? t("Too many tries. Please try again later.") : result.message;
+  if (result.status !== 429) return result.message;
+
+  return result.retryAfter
+    ? t("Too many tries. Try again in {n} min.", { n: Math.ceil(result.retryAfter / 60) })
+    : t("Too many tries. Please try again later.");
 }
 
 const labelClass = "mb-2 block text-sm font-medium text-white/80";

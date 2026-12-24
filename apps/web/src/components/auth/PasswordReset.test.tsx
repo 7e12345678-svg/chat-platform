@@ -129,12 +129,20 @@ describe("PasswordReset", () => {
     expect(screen.getByLabelText("New password")).toHaveValue("a-new-password");
   });
 
-  it("asks to wait after too many tries", async () => {
-    fetchMock.mockImplementation(async () => answer(429, "Too many requests. Try again in 3512 seconds."));
+  it.each([
+    ["3512", "Too many tries. Try again in 59 min."],
+    ["20", "Too many tries. Try again in 1 min."],
+    [null, "Too many tries. Please try again later."],
+  ])("says how long to wait after too many tries (Retry-After: %s)", async (seconds, text) => {
+    fetchMock.mockImplementation(async () => {
+      const response = answer(429, "Too many requests.");
+      if (seconds) response.headers.set("Retry-After", seconds);
+      return response;
+    });
     render(<PasswordReset email={EMAIL} onBack={onBack} />);
     press("Send code");
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Too many tries. Please try again later.");
+    expect((await screen.findByRole("alert")).textContent).toBe(text);
   });
 
   it("can show the new password", async () => {

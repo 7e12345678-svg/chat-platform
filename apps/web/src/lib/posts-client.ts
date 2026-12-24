@@ -4,7 +4,15 @@ import { t, tn } from "@/lib/i18n";
  * POSTS: BROWSER HELPERS
  * ============================================================ */
 
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
+export type ApiResult<T> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      status: number;
+      message: string;
+      /** Seconds to wait after too many requests (429), when the server says. */
+      retryAfter?: number;
+    };
 
 /** JSON request to our API with the { success, data, message } envelope. */
 export async function apiRequest<T>(url: string, init: RequestInit = {}, fallback = "Something went wrong"): Promise<ApiResult<T>> {
@@ -16,7 +24,12 @@ export async function apiRequest<T>(url: string, init: RequestInit = {}, fallbac
     const result = await response.json().catch(() => null);
 
     if (!response.ok || !result?.success) {
-      return { ok: false, status: response.status, message: t(result?.message || fallback) };
+      return {
+        ok: false,
+        status: response.status,
+        message: t(result?.message || fallback),
+        retryAfter: response.status === 429 ? Number(response.headers.get("Retry-After")) || undefined : undefined,
+      };
     }
 
     return { ok: true, data: result.data as T };

@@ -165,6 +165,7 @@ export const km: Record<string, string> = {
   "This group is full.": "ក្រុមនេះពេញហើយ។",
   "You can't join this group.": "អ្នកមិនអាចចូលរួមក្រុមនេះបានទេ។",
   "Too many tries. Please try again later.": "ព្យាយាមច្រើនដងពេក។ សូមព្យាយាមម្តងទៀតពេលក្រោយ។",
+  "Too many tries. Try again in {n} min.": "ព្យាយាមច្រើនដងពេក។ សូមព្យាយាមម្តងទៀតក្នុងរយៈពេល {n} នាទីទៀត។",
   "Could not open the invite link": "មិនអាចបើក link អញ្ជើញបានទេ",
   "Could not join the group": "មិនអាចចូលរួមក្រុមបានទេ",
   "Join group": "ចូលរួមក្រុម",
